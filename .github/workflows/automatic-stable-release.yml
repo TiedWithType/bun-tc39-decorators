@@ -105,6 +105,20 @@ jobs:
           bun bd test test/bake/dev/bundle.test.ts -t "TC39 decorators"
           bun bd test test/cli/run/run_command.test.ts
           bun bd test test/cli/install/termux-bin.test.ts
+      - name: Publish version-specific patched source branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUN_VERSION: ${{ needs.discover.outputs.version }}
+        working-directory: bun-source
+        run: |
+          set -euo pipefail
+          branch="bun-v${BUN_VERSION}-patched"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Apply repository patches to Bun ${BUN_VERSION}"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
+          echo "Published patched source branch: ${branch}"
 
   build:
     needs: [discover, validate]
@@ -113,7 +127,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: android-termux-aarch64
+          - target: android-arm64-termux
             runner: ubuntu-24.04
             android: true
           - target: linux-x64
@@ -134,28 +148,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     steps:
-      - name: Checkout this repository
+      - name: Checkout version-specific patched Bun source
         uses: actions/checkout@v4
         with:
-          path: patches-repo
-      - name: Checkout exact upstream Bun release
-        uses: actions/checkout@v4
-        with:
-          repository: oven-sh/bun
-          ref: ${{ needs.discover.outputs.tag }}
+          repository: ${{ github.repository }}
+          ref: bun-v${{ needs.discover.outputs.version }}-patched
           path: bun-source
           submodules: recursive
           fetch-depth: 1
-      - name: Apply patch set
-        shell: bash
-        working-directory: bun-source
-        env:
-          PATCH_FILE: ${{ needs.discover.outputs.patch_file }}
-        run: |
-          set -euo pipefail
-          git apply --check "../patches-repo/$PATCH_FILE"
-          git apply "../patches-repo/$PATCH_FILE"
-          git diff --check
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -226,7 +226,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$TARGET" == "android-termux-aarch64" ]]; then
+          if [[ "$TARGET" == "android-arm64-termux" ]]; then
             file build/release/bun
             readelf -l build/release/bun | grep -E 'interpreter.*linker64'
           elif [[ -x build/release/bun ]]; then
