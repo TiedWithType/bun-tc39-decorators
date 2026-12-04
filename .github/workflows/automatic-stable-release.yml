@@ -115,6 +115,11 @@ jobs:
           branch="bun-v${BUN_VERSION}-patched"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # The checkout is a shallow clone of oven-sh/bun, while the push target
+          # is this repository. Publish a self-contained snapshot commit so Git
+          # does not try to transfer an upstream parent missing from this repo.
+          git switch --orphan "publish-bun-v${BUN_VERSION}-patched"
           git add -A
           git commit -m "Apply repository patches to Bun ${BUN_VERSION}"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
