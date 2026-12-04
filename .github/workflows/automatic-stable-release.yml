@@ -147,6 +147,7 @@ jobs:
           submodules: recursive
           fetch-depth: 1
       - name: Apply patch set
+        shell: bash
         working-directory: bun-source
         env:
           PATCH_FILE: ${{ needs.discover.outputs.patch_file }}
@@ -316,13 +317,14 @@ jobs:
           PATCH_FILE: ${{ needs.discover.outputs.patch_file }}
         with:
           script: |
-            const title = \`Automatic Bun pipeline blocked: ${process.env.BUN_VERSION}\`;
+            const version = process.env.BUN_VERSION;
+            const title = "Automatic Bun pipeline blocked: " + version;
             const body = [
-              \`The automated stable-release pipeline could not validate or build Bun ${process.env.BUN_VERSION}.\`,
+              "The automated stable-release pipeline could not validate or build Bun " + version + ".",
               "",
-              \`- Upstream tag: \\\`${process.env.UPSTREAM_TAG}\\\`\`,
-              \`- Patch file: \\\`${process.env.PATCH_FILE}\\\`\`,
-              \`- Workflow run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}\`,
+              "- Upstream tag: `" + process.env.UPSTREAM_TAG + "`",
+              "- Patch file: `" + process.env.PATCH_FILE + "`",
+              "- Workflow run: " + context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
               "",
               "Inspect the failed job. If the patch no longer applies, port the intended changes to this Bun version, update the patch file and its tests, then rerun the workflow.",
               "",
