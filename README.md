@@ -161,6 +161,6 @@ Patche są przypisane do konkretnej bazy źródeł. W szczególności:
 
 ## Automatyczne wydania stabilnego Bun
 
-Workflow [Automatic stable Bun patched releases](.github/workflows/automatic-stable-release.yml) codziennie sprawdza najnowsze stabilne wydanie upstream Bun. Po poprawnym zastosowaniu patchy, przejściu testów i zbudowaniu wszystkich sześciu targetów publikuje binarki oraz sumy SHA-256 w GitHub Release. Szczegóły, ograniczenia i procedura aktualizacji patchy: [docs/automatic-stable-release.md](docs/automatic-stable-release.md).
+Workflow [Automatic stable Bun patched releases](.github/workflows/automatic-stable-release.yml) codziennie sprawdza najnowsze stabilne wydanie upstream Bun. Po poprawnym zastosowaniu patchy i przejściu testów tworzy branch źródeł `bun-v<VERSION>-patched`, a następnie buduje sześć targetów z tego samego brancha. Binarki publikuje w GitHub Release pod nazwami `bun-<VERSION>-<platform-abi>` (np. `bun-1.4.5-linux-x64`, `bun-1.4.5-android-arm64-termux`) wraz z sumami SHA-256. Szczegóły, ograniczenia i procedura aktualizacji patchy: [docs/automatic-stable-release.md](docs/automatic-stable-release.md).
 
 **Ważne:** pipeline celowo zatrzymuje publikację, jeśli patch przestaje pasować albo test/build się nie powiedzie. Nie próbuje automatycznie zgadywać zmian w kodzie upstream. W takim przypadku tworzy issue wymagające aktualizacji patcha.
