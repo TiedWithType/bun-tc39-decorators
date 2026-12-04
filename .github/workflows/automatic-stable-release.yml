@@ -1,0 +1,352 @@
+name: Automatic stable Bun patched releases
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: Rebuild and replace assets even if this Bun version was already released
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+      patch_file:
+        description: Patch set to apply to the upstream Bun checkout
+        required: false
+        default: patches/bun-1.4.5-termux-combined.patch
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: automatic-stable-bun-release
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: \${{ steps.latest.outputs.tag }}
+      version: \${{ steps.latest.outputs.version }}
+      skip: \${{ steps.latest.outputs.skip }}
+      patch_file: \${{ steps.latest.outputs.patch_file }}
+    steps:
+      - name: Detect latest stable Bun release
+        id: latest
+        env:
+          GH_TOKEN: \${{ github.token }}
+          FORCE_REBUILD: \${{ inputs.force_rebuild || 'false' }}
+          INPUT_PATCH_FILE: \${{ inputs.patch_file || 'patches/bun-1.4.5-termux-combined.patch' }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api repos/oven-sh/bun/releases/latest --jq .tag_name)"
+          version="\${tag#bun-v}"
+          version="\${version#v}"
+          test -n "$version"
+          echo "Detected stable Bun release: $tag ($version)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "patch_file=$INPUT_PATCH_FILE" >> "$GITHUB_OUTPUT"
+          skip=false
+          if [[ "$FORCE_REBUILD" != "true" ]] && gh release view "bun-v\${version}-patched" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            skip=true
+            echo "Release bun-v\${version}-patched already exists; skipping."
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+  validate:
+    needs: discover
+    if: needs.discover.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          path: patches-repo
+      - name: Checkout exact upstream Bun release
+        uses: actions/checkout@v4
+        with:
+          repository: oven-sh/bun
+          ref: \${{ needs.discover.outputs.tag }}
+          path: bun-source
+          submodules: recursive
+          fetch-depth: 1
+      - name: Verify and apply patch set
+        working-directory: bun-source
+        env:
+          PATCH_FILE: \${{ needs.discover.outputs.patch_file }}
+        run: |
+          set -euo pipefail
+          test -f "../patches-repo/$PATCH_FILE"
+          git apply --check "../patches-repo/$PATCH_FILE"
+          git apply "../patches-repo/$PATCH_FILE"
+          git diff --check
+      - name: Install Linux build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y automake ccache cmake coreutils g++-13 gcc-13 git golang libatomic1 libicu-dev libiconv-hook1 libtool nasm ninja-build pkg-config ruby-full xz-utils wget
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 23
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Set up Bun bootstrap runtime
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Run TC39 HMR and Termux regression tests
+        working-directory: bun-source
+        run: |
+          set -euo pipefail
+          bun bd test test/bake/dev/bundle.test.ts -t "TC39 decorators"
+          bun bd test test/cli/run/run_command.test.ts
+          bun bd test test/cli/install/termux-bin.test.ts
+
+  build:
+    needs: [discover, validate]
+    if: needs.discover.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: android-termux-aarch64
+            runner: ubuntu-24.04
+            android: true
+          - target: linux-x64
+            runner: ubuntu-24.04
+            android: false
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            android: false
+          - target: windows-x64
+            runner: windows-2022
+            android: false
+          - target: macos-arm64
+            runner: macos-14
+            android: false
+          - target: macos-x64
+            runner: macos-15-intel
+            android: false
+    runs-on: \${{ matrix.runner }}
+    timeout-minutes: 240
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          path: patches-repo
+      - name: Checkout exact upstream Bun release
+        uses: actions/checkout@v4
+        with:
+          repository: oven-sh/bun
+          ref: \${{ needs.discover.outputs.tag }}
+          path: bun-source
+          submodules: recursive
+          fetch-depth: 1
+      - name: Apply patch set
+        working-directory: bun-source
+        env:
+          PATCH_FILE: \${{ needs.discover.outputs.patch_file }}
+        run: |
+          set -euo pipefail
+          git apply --check "../patches-repo/$PATCH_FILE"
+          git apply "../patches-repo/$PATCH_FILE"
+          git diff --check
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y automake ccache cmake coreutils g++-13 gcc-13 git golang libatomic1 libicu-dev libiconv-hook1 libtool nasm ninja-build pkg-config ruby-full xz-utils wget
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 23
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: brew install automake ccache cmake go libtool nasm ninja pkg-config
+      - name: Install Windows build dependencies
+        if: runner.os == 'Windows'
+        shell: bash
+        run: choco install cmake ninja --yes --no-progress
+      - name: Set up Java for Android NDK
+        if: matrix.android
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Android SDK
+        if: matrix.android
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ""
+      - name: Install Android NDK
+        if: matrix.android
+        shell: bash
+        run: |
+          sdkmanager "ndk;27.2.12479018"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Configure Android compiler runtime
+        if: matrix.android
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK_BUILTINS="$(find "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/lib/clang" -type f -name 'libclang_rt.builtins-aarch64-android.a' -print -quit)"
+          test -n "$NDK_BUILTINS"
+          LLVM_RESOURCE_DIR="$(/usr/lib/llvm-23/bin/clang --print-resource-dir)"
+          TARGET_RUNTIME_DIR="$LLVM_RESOURCE_DIR/lib/aarch64-unknown-linux-android28"
+          sudo mkdir -p "$TARGET_RUNTIME_DIR"
+          sudo ln -sf "$NDK_BUILTINS" "$TARGET_RUNTIME_DIR/libclang_rt.builtins.a"
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Set up Bun bootstrap runtime
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Build Bun for Android ARM64 / Termux
+        if: matrix.android
+        working-directory: bun-source
+        run: bun scripts/build.ts --profile=release --os=linux --arch=aarch64 --abi=android
+      - name: Build Bun for native platform
+        if: '!matrix.android'
+        working-directory: bun-source
+        run: bun run build
+      - name: Verify binary and calculate SHA-256
+        working-directory: bun-source
+        env:
+          BUN_VERSION: \${{ needs.discover.outputs.version }}
+          TARGET: \${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import os
+          import pathlib
+          import shutil
+          root = pathlib.Path("build/release")
+          candidates = [root / "bun", root / "bun.exe"]
+          binary = next((p for p in candidates if p.is_file()), None)
+          if binary is None:
+              matches = list(root.rglob("bun")) + list(root.rglob("bun.exe"))
+              binary = next((p for p in matches if p.is_file()), None)
+          if binary is None:
+              raise SystemExit("Build completed but build/release/bun[.exe] was not found")
+          dist = pathlib.Path("dist")
+          dist.mkdir(exist_ok=True)
+          suffix = ".exe" if binary.name.lower().endswith(".exe") else ""
+          name = f"bun-{os.environ['BUN_VERSION']}-{os.environ['TARGET']}{suffix}"
+          output = dist / name
+          shutil.copy2(binary, output)
+          digest = hashlib.sha256(output.read_bytes()).hexdigest()
+          (dist / f"{name}.sha256").write_text(f"{digest}  {name}\n", encoding="utf-8")
+          print(f"{output}: {digest}")
+          PY
+      - name: Upload binary and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: bun-\${{ needs.discover.outputs.version }}-\${{ matrix.target }}
+          path: bun-source/dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: [discover, validate, build]
+    if: needs.discover.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create release manifest
+        env:
+          BUN_VERSION: \${{ needs.discover.outputs.version }}
+          UPSTREAM_TAG: \${{ needs.discover.outputs.tag }}
+        run: |
+          set -euo pipefail
+          {
+            echo "# Bun $BUN_VERSION — patched builds"
+            echo
+            echo "Upstream stable tag: $UPSTREAM_TAG"
+            echo
+            echo "## SHA-256"
+            for file in dist/*.sha256; do cat "$file"; done
+          } > dist/BUILD-MANIFEST.md
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bun-v\${{ needs.discover.outputs.version }}-patched
+          name: Bun \${{ needs.discover.outputs.version }} — patched builds
+          body: |
+            Automated stable Bun build.
+
+            - Upstream tag: \${{ needs.discover.outputs.tag }}
+            - Patch set: \${{ needs.discover.outputs.patch_file }}
+            - Targets: Android ARM64 / Termux, Linux x64, Linux ARM64, Windows x64, macOS ARM64, macOS x64.
+            - Every artifact includes a SHA-256 checksum.
+
+            A successful build verifies compilation and the configured regression suite; it does not replace runtime testing on physical target devices.
+          files: dist/*
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          make_latest: false
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+
+  report-failure:
+    needs: [discover, validate, build]
+    if: always() && needs.discover.outputs.skip != 'true' && (needs.validate.result == 'failure' || needs.build.result == 'failure')
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update a tracking issue
+        uses: actions/github-script@v7
+        env:
+          BUN_VERSION: \${{ needs.discover.outputs.version }}
+          UPSTREAM_TAG: \${{ needs.discover.outputs.tag }}
+          PATCH_FILE: \${{ needs.discover.outputs.patch_file }}
+        with:
+          script: |
+            const title = \`Automatic Bun pipeline blocked: \${process.env.BUN_VERSION}\`;
+            const body = [
+              \`The automated stable-release pipeline could not validate or build Bun \${process.env.BUN_VERSION}.\`,
+              "",
+              \`- Upstream tag: \\\`\${process.env.UPSTREAM_TAG}\\\`\`,
+              \`- Patch file: \\\`\${process.env.PATCH_FILE}\\\`\`,
+              \`- Workflow run: \${context.serverUrl}/\${context.repo.owner}/\${context.repo.repo}/actions/runs/\${context.runId}\`,
+              "",
+              "Inspect the failed job. If the patch no longer applies, port the intended changes to this Bun version, update the patch file and its tests, then rerun the workflow.",
+              "",
+              "No release was published."
+            ].join("\\n");
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: "open",
+              per_page: 100
+            });
+            const existing = issues.find(issue => issue.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body
+              });
+            }
