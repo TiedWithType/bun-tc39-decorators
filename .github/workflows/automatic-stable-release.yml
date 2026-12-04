@@ -122,7 +122,7 @@ jobs:
           git add -A
           tree="$(git write-tree)"
           commit="$(
-            printf '%s\\n' "Apply repository patches to Bun ${BUN_VERSION}" |
+            printf '%s\n' "Apply repository patches to Bun ${BUN_VERSION}" |
               git commit-tree "$tree"
           )"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${commit}:refs/heads/${branch}"
