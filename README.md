@@ -157,3 +157,10 @@ Patche są przypisane do konkretnej bazy źródeł. W szczególności:
 - patch `bun-1.4.4-tc39-hmr.patch` i patch zbiorczy 1.4.4 są przygotowane dla commita `38afee6c84fcf48c0edb2466aa4b27d287a59c30`;
 - patch zbiorczy 1.4.3 jest historycznym zestawem dla swojej własnej bazy i nie powinien być nakładany na Bun 1.4.4;
 - dla innej wersji Bun należy najpierw odświeżyć kontekst patcha, sprawdzić jego nakładanie i uruchomić testy regresji.
+
+
+## Automatyczne wydania stabilnego Bun
+
+Workflow [Automatic stable Bun patched releases](.github/workflows/automatic-stable-release.yml) codziennie sprawdza najnowsze stabilne wydanie upstream Bun. Po poprawnym zastosowaniu patchy, przejściu testów i zbudowaniu wszystkich sześciu targetów publikuje binarki oraz sumy SHA-256 w GitHub Release. Szczegóły, ograniczenia i procedura aktualizacji patchy: [docs/automatic-stable-release.md](docs/automatic-stable-release.md).
+
+**Ważne:** pipeline celowo zatrzymuje publikację, jeśli patch przestaje pasować albo test/build się nie powiedzie. Nie próbuje automatycznie zgadywać zmian w kodzie upstream. W takim przypadku tworzy issue wymagające aktualizacji patcha.
