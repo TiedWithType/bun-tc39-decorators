@@ -226,6 +226,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$TARGET" == "android-termux-aarch64" ]]; then
+            file build/release/bun
+            readelf -l build/release/bun | grep -E 'interpreter.*linker64'
+          elif [[ -x build/release/bun ]]; then
+            build/release/bun --version
+          else
+            build/release/bun.exe --version
+          fi
           python - <<'PY'
           import hashlib
           import os
