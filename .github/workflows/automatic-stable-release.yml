@@ -29,31 +29,31 @@ jobs:
   discover:
     runs-on: ubuntu-24.04
     outputs:
-      tag: \${{ steps.latest.outputs.tag }}
-      version: \${{ steps.latest.outputs.version }}
-      skip: \${{ steps.latest.outputs.skip }}
-      patch_file: \${{ steps.latest.outputs.patch_file }}
+      tag: ${{ steps.latest.outputs.tag }}
+      version: ${{ steps.latest.outputs.version }}
+      skip: ${{ steps.latest.outputs.skip }}
+      patch_file: ${{ steps.latest.outputs.patch_file }}
     steps:
       - name: Detect latest stable Bun release
         id: latest
         env:
-          GH_TOKEN: \${{ github.token }}
-          FORCE_REBUILD: \${{ inputs.force_rebuild || 'false' }}
-          INPUT_PATCH_FILE: \${{ inputs.patch_file || 'patches/bun-1.4.5-termux-combined.patch' }}
+          GH_TOKEN: ${{ github.token }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild || 'false' }}
+          INPUT_PATCH_FILE: ${{ inputs.patch_file || 'patches/bun-1.4.5-termux-combined.patch' }}
         run: |
           set -euo pipefail
           tag="$(gh api repos/oven-sh/bun/releases/latest --jq .tag_name)"
-          version="\${tag#bun-v}"
-          version="\${version#v}"
+          version="${tag#bun-v}"
+          version="${version#v}"
           test -n "$version"
           echo "Detected stable Bun release: $tag ($version)"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "patch_file=$INPUT_PATCH_FILE" >> "$GITHUB_OUTPUT"
           skip=false
-          if [[ "$FORCE_REBUILD" != "true" ]] && gh release view "bun-v\${version}-patched" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if [[ "$FORCE_REBUILD" != "true" ]] && gh release view "bun-v${version}-patched" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             skip=true
-            echo "Release bun-v\${version}-patched already exists; skipping."
+            echo "Release bun-v${version}-patched already exists; skipping."
           fi
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
 
@@ -71,14 +71,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: oven-sh/bun
-          ref: \${{ needs.discover.outputs.tag }}
+          ref: ${{ needs.discover.outputs.tag }}
           path: bun-source
           submodules: recursive
           fetch-depth: 1
       - name: Verify and apply patch set
         working-directory: bun-source
         env:
-          PATCH_FILE: \${{ needs.discover.outputs.patch_file }}
+          PATCH_FILE: ${{ needs.discover.outputs.patch_file }}
         run: |
           set -euo pipefail
           test -f "../patches-repo/$PATCH_FILE"
@@ -131,7 +131,7 @@ jobs:
           - target: macos-x64
             runner: macos-15-intel
             android: false
-    runs-on: \${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     steps:
       - name: Checkout this repository
@@ -142,14 +142,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: oven-sh/bun
-          ref: \${{ needs.discover.outputs.tag }}
+          ref: ${{ needs.discover.outputs.tag }}
           path: bun-source
           submodules: recursive
           fetch-depth: 1
       - name: Apply patch set
         working-directory: bun-source
         env:
-          PATCH_FILE: \${{ needs.discover.outputs.patch_file }}
+          PATCH_FILE: ${{ needs.discover.outputs.patch_file }}
         run: |
           set -euo pipefail
           git apply --check "../patches-repo/$PATCH_FILE"
@@ -214,14 +214,14 @@ jobs:
         working-directory: bun-source
         run: bun scripts/build.ts --profile=release --os=linux --arch=aarch64 --abi=android
       - name: Build Bun for native platform
-        if: '!matrix.android'
+        if: ${{ !matrix.android }}
         working-directory: bun-source
         run: bun run build
       - name: Verify binary and calculate SHA-256
         working-directory: bun-source
         env:
-          BUN_VERSION: \${{ needs.discover.outputs.version }}
-          TARGET: \${{ matrix.target }}
+          BUN_VERSION: ${{ needs.discover.outputs.version }}
+          TARGET: ${{ matrix.target }}
         shell: bash
         run: |
           set -euo pipefail
@@ -251,7 +251,7 @@ jobs:
       - name: Upload binary and checksum
         uses: actions/upload-artifact@v4
         with:
-          name: bun-\${{ needs.discover.outputs.version }}-\${{ matrix.target }}
+          name: bun-${{ needs.discover.outputs.version }}-${{ matrix.target }}
           path: bun-source/dist/*
           if-no-files-found: error
           retention-days: 30
@@ -268,8 +268,8 @@ jobs:
           merge-multiple: true
       - name: Create release manifest
         env:
-          BUN_VERSION: \${{ needs.discover.outputs.version }}
-          UPSTREAM_TAG: \${{ needs.discover.outputs.tag }}
+          BUN_VERSION: ${{ needs.discover.outputs.version }}
+          UPSTREAM_TAG: ${{ needs.discover.outputs.tag }}
         run: |
           set -euo pipefail
           {
@@ -283,13 +283,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: bun-v\${{ needs.discover.outputs.version }}-patched
-          name: Bun \${{ needs.discover.outputs.version }} — patched builds
+          tag_name: bun-v${{ needs.discover.outputs.version }}-patched
+          name: Bun ${{ needs.discover.outputs.version }} — patched builds
           body: |
             Automated stable Bun build.
 
-            - Upstream tag: \${{ needs.discover.outputs.tag }}
-            - Patch set: \${{ needs.discover.outputs.patch_file }}
+            - Upstream tag: ${{ needs.discover.outputs.tag }}
+            - Patch set: ${{ needs.discover.outputs.patch_file }}
             - Targets: Android ARM64 / Termux, Linux x64, Linux ARM64, Windows x64, macOS ARM64, macOS x64.
             - Every artifact includes a SHA-256 checksum.
 
@@ -299,7 +299,7 @@ jobs:
           overwrite_files: true
           make_latest: false
         env:
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   report-failure:
     needs: [discover, validate, build]
@@ -311,23 +311,23 @@ jobs:
       - name: Open or update a tracking issue
         uses: actions/github-script@v7
         env:
-          BUN_VERSION: \${{ needs.discover.outputs.version }}
-          UPSTREAM_TAG: \${{ needs.discover.outputs.tag }}
-          PATCH_FILE: \${{ needs.discover.outputs.patch_file }}
+          BUN_VERSION: ${{ needs.discover.outputs.version }}
+          UPSTREAM_TAG: ${{ needs.discover.outputs.tag }}
+          PATCH_FILE: ${{ needs.discover.outputs.patch_file }}
         with:
           script: |
-            const title = \`Automatic Bun pipeline blocked: \${process.env.BUN_VERSION}\`;
+            const title = \`Automatic Bun pipeline blocked: ${process.env.BUN_VERSION}\`;
             const body = [
-              \`The automated stable-release pipeline could not validate or build Bun \${process.env.BUN_VERSION}.\`,
+              \`The automated stable-release pipeline could not validate or build Bun ${process.env.BUN_VERSION}.\`,
               "",
-              \`- Upstream tag: \\\`\${process.env.UPSTREAM_TAG}\\\`\`,
-              \`- Patch file: \\\`\${process.env.PATCH_FILE}\\\`\`,
-              \`- Workflow run: \${context.serverUrl}/\${context.repo.owner}/\${context.repo.repo}/actions/runs/\${context.runId}\`,
+              \`- Upstream tag: \\\`${process.env.UPSTREAM_TAG}\\\`\`,
+              \`- Patch file: \\\`${process.env.PATCH_FILE}\\\`\`,
+              \`- Workflow run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}\`,
               "",
               "Inspect the failed job. If the patch no longer applies, port the intended changes to this Bun version, update the patch file and its tests, then rerun the workflow.",
               "",
               "No release was published."
-            ].join("\\n");
+            ].join("\n");
             const { data: issues } = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
               repo: context.repo.repo,
