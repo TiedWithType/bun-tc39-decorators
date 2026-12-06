@@ -79,6 +79,17 @@ jobs:
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
+      - name: Configure Android compiler runtime for LLVM 23
+        run: |
+          set -euo pipefail
+          ndk_builtins="$(find "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/lib/clang" -type f -name 'libclang_rt.builtins-aarch64-android.a' -print -quit)"
+          test -n "$ndk_builtins"
+          llvm_resource_dir="$(/usr/lib/llvm-23/bin/clang --print-resource-dir)"
+          target_runtime_dir="$llvm_resource_dir/lib/aarch64-unknown-linux-android28"
+          sudo mkdir -p "$target_runtime_dir"
+          sudo ln -sf "$ndk_builtins" "$target_runtime_dir/libclang_rt.builtins.a"
+          test -e "$target_runtime_dir/libclang_rt.builtins.a"
+
       - name: Install Bun bootstrap runtime
         uses: oven-sh/setup-bun@v2
         with:
