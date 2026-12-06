@@ -1,0 +1,144 @@
+name: Build and publish Bun 1.4.5 — Termux ARM64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "patches/bun-combined.patch"
+      - ".github/workflows/build-release.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bun-1.4.5-termux-release
+  cancel-in-progress: false
+
+env:
+  BUN_COMMIT: a7733435cf40429e3b35c36072769df2052b80f1
+  RELEASE_TAG: bun-v1.4.5-termux
+
+jobs:
+  build-android-arm64:
+    name: Build Android ARM64 binary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out patch repository
+        uses: actions/checkout@v4
+        with:
+          path: patches-repo
+
+      - name: Check out pinned Bun source
+        uses: actions/checkout@v4
+        with:
+          repository: oven-sh/bun
+          ref: ${{ env.BUN_COMMIT }}
+          path: bun-source
+          fetch-depth: 1
+
+      - name: Normalize source line endings and apply patch
+        working-directory: bun-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config core.autocrlf false
+          git config core.eol lf
+          git checkout --force --detach "$BUN_COMMIT"
+          git apply --check ../patches-repo/patches/bun-combined.patch
+          git apply ../patches-repo/patches/bun-combined.patch
+          git diff --check
+          git status --short
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y automake ccache cmake coreutils g++-13 gcc-13 git golang libatomic1 libicu-dev libiconv-hook1 libtool nasm ninja-build pkg-config ruby-full xz-utils wget
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 23
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android NDK r27c
+        run: |
+          set -euo pipefail
+          sdkmanager "ndk;27.2.12479018"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install Bun bootstrap runtime
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Build Bun for Android ARM64
+        working-directory: bun-source
+        run: bun scripts/build.ts --profile=android-release
+
+      - name: Locate and verify binary
+        id: binary
+        working-directory: bun-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="$(find build -type f -name bun -perm -111 -print -quit)"
+          test -n "$binary"
+          file "$binary"
+          readelf -h "$binary" | grep -q 'AArch64'
+          readelf -l "$binary" | grep -E 'interpreter.*linker64'
+          mkdir -p ../release-assets
+          install -m 755 "$binary" ../release-assets/bun
+          sha256sum ../release-assets/bun > ../release-assets/bun-android-arm64.sha256
+          cat > ../release-assets/build-info.txt <<EOF
+          Bun version: 1.4.5
+          Upstream commit: $BUN_COMMIT
+          Patch repository: $GITHUB_REPOSITORY
+          Patch commit: $GITHUB_SHA
+          Target: aarch64-linux-android
+          Android NDK: 27.2.12479018 (r27c)
+          Profile: android-release
+          EOF
+          echo "binary=../release-assets/bun" >> "$GITHUB_OUTPUT"
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: bun-v1.4.5-termux-aarch64
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Bun 1.4.5 — Termux ARM64
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          overwrite_files: true
+          generate_release_notes: true
+          body: |
+            Bun 1.4.5 for Android ARM64 / Termux.
+
+            Built from upstream commit `a7733435cf40429e3b35c36072769df2052b80f1` with `patches/bun-combined.patch` applied.
+
+            Assets:
+            - `bun`: Android ARM64 executable
+            - `bun-android-arm64.sha256`: SHA-256 checksum
+            - `build-info.txt`: build provenance
+          files: release-assets/*
+          fail_on_unmatched_files: true
