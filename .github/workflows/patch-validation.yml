@@ -41,7 +41,13 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Keep patch and source files in LF form on Windows runners.
+          git config --global core.autocrlf false
+          git -C "$GITHUB_WORKSPACE" config core.autocrlf false
+          git -C "$GITHUB_WORKSPACE" checkout -- patches/bun-combined.patch
+
           git clone --filter=blob:none --no-checkout https://github.com/oven-sh/bun.git "$RUNNER_TEMP/bun-source"
+          git -C "$RUNNER_TEMP/bun-source" config core.autocrlf false
           git -C "$RUNNER_TEMP/bun-source" checkout --detach "$BUN_COMMIT"
 
           git -C "$RUNNER_TEMP/bun-source" apply --check "$GITHUB_WORKSPACE/patches/bun-combined.patch"
