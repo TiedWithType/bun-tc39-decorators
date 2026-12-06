@@ -18,8 +18,7 @@ on:
         type: string
 
 permissions:
-  contents: write
-  issues: write
+  contents: read
 
 concurrency:
   group: automatic-stable-bun-release
@@ -63,12 +62,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
+      permissions:
+        contents: write
       - name: Checkout this repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           path: patches-repo
       - name: Checkout exact upstream Bun release
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: oven-sh/bun
           ref: ${{ needs.discover.outputs.tag }}
@@ -120,6 +121,9 @@ jobs:
           # Avoid switching branches: the patched upstream checkout has local
           # modifications, and git switch --orphan refuses to overwrite them.
           git add -A
+          # Upstream GitHub workflows are not part of the patched Bun source
+          # and would require the token's separate Workflows: write permission.
+          git rm -r --cached --ignore-unmatch .github/workflows
           tree="$(git write-tree)"
           commit="$(
             printf '%s\n' "Apply repository patches to Bun ${BUN_VERSION}" |
@@ -275,6 +279,8 @@ jobs:
 
   publish:
     needs: [discover, validate, build]
+    permissions:
+      contents: write
     if: needs.discover.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     steps:
@@ -298,9 +304,10 @@ jobs:
             for file in dist/*.sha256; do cat "$file"; done
           } > dist/BUILD-MANIFEST.md
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: bun-v${{ needs.discover.outputs.version }}-patched
+          target_commitish: bun-v${{ needs.discover.outputs.version }}-patched
           name: Bun ${{ needs.discover.outputs.version }} — patched builds
           body: |
             Automated stable Bun build.
