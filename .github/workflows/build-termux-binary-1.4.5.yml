@@ -140,7 +140,7 @@ jobs:
           set -euo pipefail
           test -s dist/build/release/bun
           test -s dist/bun-termux-aarch64.sha256
-          (cd dist/build/release && sha256sum -c ../../../dist/bun-termux-aarch64.sha256)
+          (cd dist && sha256sum -c bun-termux-aarch64.sha256)
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v3
