@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: termux-binary-1.4.5-${{ github.ref }}
@@ -26,13 +26,13 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Checkout patch repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: patches-repo
 
       - name: Checkout Bun 1.4.5 source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: oven-sh/bun
           ref: a7733435cf40429e3b35c36072769df2052b80f1
@@ -108,7 +108,8 @@ jobs:
           test -x build/release/bun
           file build/release/bun
           readelf -l build/release/bun | grep -E 'interpreter.*linker64'
-          build/release/bun --version || true
+          # Android/Termux binaries cannot be executed on the Ubuntu runner.
+          # Verify the ELF interpreter and checksum here; runtime testing is separate.
           sha256sum build/release/bun > bun-termux-aarch64.sha256
 
       - name: Upload Termux binary
@@ -121,9 +122,28 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  publish-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build-android-arm64
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified Termux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-1.4.5-termux-aarch64
+          path: dist
+
+      - name: Verify downloaded artifact
+        run: |
+          set -euo pipefail
+          test -s dist/build/release/bun
+          test -s dist/bun-termux-aarch64.sha256
+          (cd dist/build/release && sha256sum -c ../../../dist/bun-termux-aarch64.sha256)
+
       - name: Publish GitHub release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: bun-v1.4.5-termux
           name: Bun 1.4.5 — Termux ARM64
@@ -133,7 +153,12 @@ jobs:
             Bun 1.4.5 for Android ARM64 / Termux, built from upstream commit a7733435cf40429e3b35c36072769df2052b80f1 with the TiedWithType TC39 decorators, HMR, and Termux patch set applied.
 
             Asset: `bun` (Android ARM64). SHA-256 is included alongside the binary.
+            The binary was compiled and its ELF format and checksum were verified. It has not been runtime-tested on a physical Android device.
           files: |
-            bun-source/build/release/bun
-            bun-source/bun-termux-aarch64.sha256
+            dist/build/release/bun
+            dist/bun-termux-aarch64.sha256
           fail_on_unmatched_files: true
+          overwrite_files: true
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
