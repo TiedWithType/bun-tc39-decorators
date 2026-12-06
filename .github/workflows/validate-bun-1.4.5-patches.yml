@@ -28,13 +28,13 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Checkout patch repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: patches-repo
 
       - name: Checkout upstream Bun 1.4.5
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: oven-sh/bun
           ref: a7733435cf40429e3b35c36072769df2052b80f1
