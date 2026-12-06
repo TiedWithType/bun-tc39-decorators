@@ -61,9 +61,9 @@ jobs:
     if: needs.discover.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    permissions:
+      contents: write
     steps:
-      permissions:
-        contents: write
       - name: Checkout this repository
         uses: actions/checkout@v6
         with:
