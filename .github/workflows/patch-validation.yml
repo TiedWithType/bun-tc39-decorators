@@ -1,0 +1,107 @@
+name: Patch validation
+
+on:
+  push:
+    paths:
+      - "patches/bun-combined.patch"
+      - ".github/workflows/patch-validation.yml"
+  pull_request:
+    paths:
+      - "patches/bun-combined.patch"
+      - ".github/workflows/patch-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BUN_COMMIT: a7733435cf40429e3b35c36072769df2052b80f1
+
+jobs:
+  native-platforms:
+    name: Apply patch (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: Linux
+            runner: ubuntu-latest
+          - os: Windows
+            runner: windows-latest
+          - os: macOS
+            runner: macos-latest
+
+    steps:
+      - name: Check out patch repository
+        uses: actions/checkout@v4
+
+      - name: Check patch against pinned Bun source
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git clone --filter=blob:none --no-checkout https://github.com/oven-sh/bun.git "$RUNNER_TEMP/bun-source"
+          git -C "$RUNNER_TEMP/bun-source" checkout --detach "$BUN_COMMIT"
+
+          git -C "$RUNNER_TEMP/bun-source" apply --check "$GITHUB_WORKSPACE/patches/bun-combined.patch"
+          git -C "$RUNNER_TEMP/bun-source" apply "$GITHUB_WORKSPACE/patches/bun-combined.patch"
+          git -C "$RUNNER_TEMP/bun-source" diff --check
+
+  linux-docker:
+    name: Apply patch (Linux ${{ matrix.arch }} / ${{ matrix.libc }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            platform: linux/amd64
+            libc: glibc
+            image: ubuntu:24.04
+            install: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+          - arch: x86_64
+            platform: linux/amd64
+            libc: musl
+            image: alpine:3.21
+            install: apk add --no-cache git ca-certificates
+          - arch: AArch64
+            platform: linux/arm64
+            libc: glibc
+            image: ubuntu:24.04
+            install: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+          - arch: AArch64
+            platform: linux/arm64
+            libc: musl
+            image: alpine:3.21
+            install: apk add --no-cache git ca-certificates
+
+    steps:
+      - name: Check out patch repository
+        uses: actions/checkout@v4
+
+      - name: Enable ARM64 emulation
+        uses: docker/setup-qemu-action@v3
+
+      - name: Check patch inside target Linux container
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          TARGET_IMAGE: ${{ matrix.image }}
+          INSTALL_COMMAND: ${{ matrix.install }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          docker run --rm \
+            --platform "$TARGET_PLATFORM" \
+            -e BUN_COMMIT="$BUN_COMMIT" \
+            -e INSTALL_COMMAND="$INSTALL_COMMAND" \
+            -v "$GITHUB_WORKSPACE:/workspace:ro" \
+            "$TARGET_IMAGE" sh -ec '
+              eval "$INSTALL_COMMAND"
+              git clone --filter=blob:none --no-checkout https://github.com/oven-sh/bun.git /tmp/bun-source
+              git -C /tmp/bun-source checkout --detach "$BUN_COMMIT"
+              git -C /tmp/bun-source apply --check /workspace/patches/bun-combined.patch
+              git -C /tmp/bun-source apply /workspace/patches/bun-combined.patch
+              git -C /tmp/bun-source diff --check
+            '
