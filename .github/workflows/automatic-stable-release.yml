@@ -161,7 +161,7 @@ jobs:
     timeout-minutes: 240
     steps:
       - name: Checkout version-specific patched Bun source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: ${{ github.repository }}
           ref: bun-v${{ needs.discover.outputs.version }}-patched
