@@ -63,11 +63,24 @@ For a reproducible build with the complete dependency setup and verification ste
 
 The release contains the `bun` executable, its SHA-256 checksum (`bun-android-arm64.sha256`), and `build-info.txt` with build provenance.
 
+## Build a Windows x64 binary
+
+The repository also provides an automated native build for **Windows x64 (MSVC)**. It builds on a Windows GitHub Actions runner from the same pinned Bun 1.4.5 source commit, applies the combined patch, and runs the resulting executable's version check.
+
+The workflow uses the upstream Windows build profile and MSVC toolchain. The resulting `bun.exe`, SHA-256 checksum (`bun-windows-x64.sha256`), and `build-info.txt` are uploaded as a GitHub Actions artifact and attached to the Windows x64 release.
+
+To start a build manually:
+
+1. Open the repository's **Actions** tab.
+2. Select **Build Bun 1.4.5 — Windows x64**.
+3. Choose **Run workflow** on the `main` branch.
+4. Download the `bun-v1.4.5-windows-x64` artifact after the job succeeds.
+
+The workflow also runs automatically when the patch or its build workflow changes on `main`.
+
 ## Other platforms
 
 The patch is source-level; it does not bundle platform SDKs or cross-compilation toolchains. A successful patch-validation job only confirms that the patch applies cleanly—it does **not** mean that binaries for every platform have been built.
-
-To build for Linux, Windows, or macOS, use the build instructions and target-specific toolchains documented by the upstream [Bun project](https://github.com/oven-sh/bun). Select a native runner or provide the correct compiler, Rust target, SDK, and sysroot for the target. Do not treat the Android command above as a universal cross-compilation command.
 
 ## Validation
 
