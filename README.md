@@ -57,26 +57,27 @@ The exact output subdirectory can vary with the build configuration. Use the exe
 For a reproducible build with the complete dependency setup and verification steps, use the GitHub Actions workflow:
 
 1. Open the repository's **Actions** tab.
-2. Select **Build and publish Bun 1.4.5 — Termux ARM64**.
+2. Select **Build and publish Bun 1.4.5 — all platforms**.
 3. Choose **Run workflow** on the `main` branch.
-4. When it finishes successfully, download the `bun-v1.4.5-termux-aarch64` artifact or use the assets attached to the [Termux ARM64 release](https://github.com/TiedWithType/bun-tc39-decorators/releases/tag/bun-v1.4.5-termux).
+4. When it finishes successfully, download the `bun-build-android-arm64` artifact or use the assets attached to the [patched Bun release](https://github.com/TiedWithType/bun-tc39-decorators/releases/tag/bun-v1.4.5-patched).
 
-The release contains the `bun` executable, its SHA-256 checksum (`bun-android-arm64.sha256`), and `build-info.txt` with build provenance.
+The Termux assets are `bun-1.4.5-android-arm64-termux`, its SHA-256 checksum (`.sha256`), and `build-info-android-arm64-termux.txt` with build provenance.
 
-## Build a Windows x64 binary
+## Build Windows x64, Linux x64 and macOS x64 binaries
 
-The repository also provides an automated native build for **Windows x64 (MSVC)**. It builds on a Windows GitHub Actions runner from the same pinned Bun 1.4.5 source commit, applies the combined patch, and runs the resulting executable's version check.
+The same workflow builds three more x86_64 targets from the pinned Bun 1.4.5 commit with the combined patch applied:
 
-The workflow uses the upstream Windows build profile and MSVC toolchain. The resulting `bun.exe`, SHA-256 checksum (`bun-windows-x64.sha256`), and `build-info.txt` are uploaded as a GitHub Actions artifact and attached to the Windows x64 release.
+| Target | Runner | Build |
+| --- | --- | --- |
+| Linux x64 | `ubuntu-24.04` | native, `--profile=release` |
+| macOS x64 | `macos-15-intel` | native, `--profile=release --ci=on` (Homebrew `llvm@23`) |
+| Windows x64 | `ubuntu-24.04` | cross-compiled, `--profile=windows-x64-release --ci=on` |
 
-To start a build manually:
+Upstream Bun requires clang and rustc to use the same LLVM major version, so every job installs the Rust nightly pinned in the Bun source's `rust-toolchain.toml` together with LLVM 23. LLVM 23.1.x has no Windows installer, so the Windows binary is cross-compiled with clang-cl and an xwin sysroot (downloaded by the build script), then verified on a real `windows-2022` runner: SHA-256 check and `bun.exe --version`. The release is published only after every job, including that smoke test, succeeds.
 
-1. Open the repository's **Actions** tab.
-2. Select **Build Bun 1.4.5 — Windows x64**.
-3. Choose **Run workflow** on the `main` branch.
-4. Download the `bun-v1.4.5-windows-x64` artifact after the job succeeds.
+Assets are published to the `bun-v1.4.5-patched` release as `bun-1.4.5-linux-x64`, `bun-1.4.5-macos-x64` and `bun-1.4.5-windows-x64.exe`, each with a `.sha256` file and a `build-info-<target>.txt`.
 
-The workflow also runs automatically when the patch or its build workflow changes on `main`.
+The workflow runs automatically when the patch or the workflow changes on `main`, or manually from the **Actions** tab (**Build and publish Bun 1.4.5 — all platforms**).
 
 ## Other platforms
 
