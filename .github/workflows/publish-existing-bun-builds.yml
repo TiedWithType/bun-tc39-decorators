@@ -2,6 +2,7 @@
 name: Publish existing Bun 1.4.5 builds
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
