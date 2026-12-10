@@ -11,14 +11,9 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: bun-1.4.5-release
-  cancel-in-progress: false
-
 env:
   BUN_COMMIT: a7733435cf40429e3b35c36072769df2052b80f1
   BUN_VERSION: 1.4.5
-  RELEASE_TAG: bun-v1.4.5-patched
 
 # Upstream Bun requires clang and rustc to share the same LLVM major version
 # (scripts/build/config.ts). Both come from pinned sources:
@@ -33,6 +28,9 @@ jobs:
   build-android-arm64:
     name: Build Android ARM64 (Termux)
     runs-on: ubuntu-24.04
+    concurrency:
+      group: build-android-arm64
+      cancel-in-progress: false
     timeout-minutes: 180
     steps:
       - name: Check out patch repository
@@ -153,6 +151,9 @@ jobs:
   build-linux-x64:
     name: Build Linux x64
     runs-on: ubuntu-24.04
+    concurrency:
+      group: build-linux-x64
+      cancel-in-progress: false
     timeout-minutes: 180
     steps:
       - name: Free disk space
@@ -249,6 +250,9 @@ jobs:
   build-macos-x64:
     name: Build macOS x64 (cross-compiled on Linux)
     runs-on: ubuntu-24.04
+    concurrency:
+      group: build-macos-x64
+      cancel-in-progress: false
     timeout-minutes: 240
     steps:
       - name: Free disk space
@@ -368,6 +372,9 @@ jobs:
   build-windows-x64:
     name: Build Windows x64 (cross-compiled on Linux)
     runs-on: ubuntu-24.04
+    concurrency:
+      group: build-windows-x64
+      cancel-in-progress: false
     timeout-minutes: 240
     steps:
       - name: Free disk space
@@ -484,39 +491,118 @@ jobs:
           & ".\$exe" --version
           if ($LASTEXITCODE -ne 0) { throw 'bun.exe --version failed' }
 
-  release:
-    name: Publish GitHub release
+  release-android-arm64:
+    name: Release arm64 Android (Termux)
     if: github.ref == 'refs/heads/main'
-    needs: [build-android-arm64, build-linux-x64, verify-macos-x64, build-windows-x64, verify-windows-x64]
+    needs: [build-android-arm64]
     runs-on: ubuntu-24.04
     steps:
-      - name: Download all build assets
+      - name: Download build assets
         uses: actions/download-artifact@v4
         with:
-          pattern: bun-build-*
-          merge-multiple: true
+          name: bun-build-android-arm64
           path: release-assets
-
-      - name: List assets
-        run: ls -l release-assets
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: Bun ${{ env.BUN_VERSION }} (patched)
+          tag_name: bun-${{ env.BUN_VERSION }}_arm64_android
+          name: Bun ${{ env.BUN_VERSION }} — arm64 Android (Termux)
           target_commitish: ${{ github.sha }}
           draft: false
           prerelease: false
           overwrite_files: true
           generate_release_notes: true
           body: |
-            Bun ${{ env.BUN_VERSION }} built from upstream commit `${{ env.BUN_COMMIT }}` with `patches/bun-combined.patch` applied.
+            Bun ${{ env.BUN_VERSION }} for arm64 Android (Termux), built from upstream commit `${{ env.BUN_COMMIT }}` with `patches/bun-combined.patch` applied.
 
-            Assets (each has a matching `.sha256` file and a `build-info-<target>.txt`):
-            - `bun-${{ env.BUN_VERSION }}-android-arm64-termux`
-            - `bun-${{ env.BUN_VERSION }}-linux-x64`
-            - `bun-${{ env.BUN_VERSION }}-macos-x64`
-            - `bun-${{ env.BUN_VERSION }}-windows-x64.exe`
+            Assets: `bun-${{ env.BUN_VERSION }}-android-arm64-termux`, its `.sha256` checksum and `build-info-android-arm64.txt`.
+          files: release-assets/*
+          fail_on_unmatched_files: true
+
+  release-linux-x64:
+    name: Release x64 Linux
+    if: github.ref == 'refs/heads/main'
+    needs: [build-linux-x64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build assets
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-build-linux-x64
+          path: release-assets
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bun-${{ env.BUN_VERSION }}_x64_linux
+          name: Bun ${{ env.BUN_VERSION }} — x64 Linux
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          overwrite_files: true
+          generate_release_notes: true
+          body: |
+            Bun ${{ env.BUN_VERSION }} for x64 Linux, built from upstream commit `${{ env.BUN_COMMIT }}` with `patches/bun-combined.patch` applied.
+
+            Assets: `bun-${{ env.BUN_VERSION }}-linux-x64`, its `.sha256` checksum and `build-info-linux-x64.txt`.
+          files: release-assets/*
+          fail_on_unmatched_files: true
+
+  release-macos-x64:
+    name: Release x64 macOS
+    if: github.ref == 'refs/heads/main'
+    needs: [build-macos-x64, verify-macos-x64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build assets
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-build-macos-x64
+          path: release-assets
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bun-${{ env.BUN_VERSION }}_x64_macos
+          name: Bun ${{ env.BUN_VERSION }} — x64 macOS
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          overwrite_files: true
+          generate_release_notes: true
+          body: |
+            Bun ${{ env.BUN_VERSION }} for x64 macOS, built from upstream commit `${{ env.BUN_COMMIT }}` with `patches/bun-combined.patch` applied.
+
+            Assets: `bun-${{ env.BUN_VERSION }}-macos-x64`, its `.sha256` checksum and `build-info-macos-x64.txt`.
+          files: release-assets/*
+          fail_on_unmatched_files: true
+
+  release-windows-x64:
+    name: Release x64 Windows
+    if: github.ref == 'refs/heads/main'
+    needs: [build-windows-x64, verify-windows-x64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build assets
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-build-windows-x64
+          path: release-assets
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bun-${{ env.BUN_VERSION }}_x64_windows
+          name: Bun ${{ env.BUN_VERSION }} — x64 Windows
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          overwrite_files: true
+          generate_release_notes: true
+          body: |
+            Bun ${{ env.BUN_VERSION }} for x64 Windows, built from upstream commit `${{ env.BUN_COMMIT }}` with `patches/bun-combined.patch` applied.
+
+            Assets: `bun-${{ env.BUN_VERSION }}-windows-x64.exe`, its `.sha256` checksum and `build-info-windows-x64.txt`.
           files: release-assets/*
           fail_on_unmatched_files: true
