@@ -1,4 +1,5 @@
 name: Build and publish Bun 1.4.5 — all platforms
+# Rebuild trigger: regenerate all platform binaries on demand.
 
 on:
   workflow_dispatch:
