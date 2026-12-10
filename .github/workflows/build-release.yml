@@ -1,4 +1,4 @@
-name: Build and publish Bun 1.4.5 — Termux ARM64
+name: Build and publish Bun 1.4.5 — all platforms
 
 on:
   workflow_dispatch:
@@ -11,18 +11,26 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: bun-1.4.5-termux-release
-  cancel-in-progress: false
-
 env:
   BUN_COMMIT: a7733435cf40429e3b35c36072769df2052b80f1
-  RELEASE_TAG: bun-v1.4.5-termux
+  BUN_VERSION: 1.4.5
+
+# Upstream Bun requires clang and rustc to share the same LLVM major version
+# (scripts/build/config.ts). Both come from pinned sources:
+#   - LLVM 23.x      -> apt.llvm.org (all jobs run on Linux)
+#   - Rust nightly   -> bun-source/rust-toolchain.toml (installed with `rustup toolchain install`)
+# LLVM 23.1.x has no Windows installer and no macOS x64 tarball, and `brew install llvm@23`
+# on macos-15-intel was still running after 12+ minutes, so Windows x64 and macOS x64 are
+# cross-compiled from Linux (upstream supports both) and then smoke-tested on real
+# Windows / macOS runners.
 
 jobs:
   build-android-arm64:
-    name: Build Android ARM64 binary
+    name: Build Android ARM64 (Termux)
     runs-on: ubuntu-24.04
+    concurrency:
+      group: build-android-arm64
+      cancel-in-progress: false
     timeout-minutes: 180
     steps:
       - name: Check out patch repository
@@ -38,7 +46,7 @@ jobs:
           path: bun-source
           fetch-depth: 1
 
-      - name: Normalize source line endings and apply patch
+      - name: Apply patch
         working-directory: bun-source
         shell: bash
         run: |
@@ -59,9 +67,18 @@ jobs:
           wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 23
           echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
           if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned Rust toolchain
+        working-directory: bun-source
+        run: |
+          set -euo pipefail
+          # Reads rust-toolchain.toml (nightly + targets). rustup >= 1.28 no longer installs it implicitly.
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+          /usr/lib/llvm-23/bin/clang --version | head -n 1
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -93,14 +110,13 @@ jobs:
       - name: Install Bun bootstrap runtime
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Build Bun for Android ARM64
         working-directory: bun-source
         run: bun scripts/build.ts --profile=android-release
 
       - name: Locate and verify binary
-        id: binary
         working-directory: bun-source
         shell: bash
         run: |
@@ -110,11 +126,12 @@ jobs:
           file "$binary"
           readelf -h "$binary" | grep -q 'AArch64'
           readelf -l "$binary" | grep -E 'interpreter.*linker64'
+          name="bun-${BUN_VERSION}-android-arm64-termux"
           mkdir -p ../release-assets
-          install -m 755 "$binary" ../release-assets/bun
-          sha256sum ../release-assets/bun > ../release-assets/bun-android-arm64.sha256
-          cat > ../release-assets/build-info.txt <<EOF
-          Bun version: 1.4.5
+          install -m 755 "$binary" "../release-assets/$name"
+          (cd ../release-assets && sha256sum "$name" > "$name.sha256")
+          cat > ../release-assets/build-info-android-arm64-termux.txt <<EOF
+          Bun version: $BUN_VERSION
           Upstream commit: $BUN_COMMIT
           Patch repository: $GITHUB_REPOSITORY
           Patch commit: $GITHUB_SHA
@@ -122,45 +139,28 @@ jobs:
           Android NDK: 27.2.12479018 (r27c)
           Profile: android-release
           EOF
-          echo "binary=../release-assets/bun" >> "$GITHUB_OUTPUT"
 
-      - name: Upload release assets
+      - name: Upload build assets
         uses: actions/upload-artifact@v4
         with:
-          name: bun-v1.4.5-termux-aarch64
+          name: bun-build-android-arm64
           path: release-assets/*
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: Bun 1.4.5 — Termux ARM64
-          target_commitish: ${{ github.sha }}
-          draft: false
-          prerelease: false
-          overwrite_files: true
-          generate_release_notes: true
-          body: |
-            Bun 1.4.5 for Android ARM64 / Termux.
-
-            Built from upstream commit `a7733435cf40429e3b35c36072769df2052b80f1` with `patches/bun-combined.patch` applied.
-
-            Assets:
-            - `bun`: Android ARM64 executable
-            - `bun-android-arm64.sha256`: SHA-256 checksum
-            - `build-info.txt`: build provenance
-          files: release-assets/*
-          fail_on_unmatched_files: true
-
-  build-windows-x64:
-    name: Build Windows x64 binary
-    runs-on: windows-2022
+  build-linux-x64:
+    name: Build Linux x64
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: build-linux-x64
+      cancel-in-progress: false
     timeout-minutes: 180
-    env:
-      VCPKG_ROOT: C:\\vcpkg
     steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
       - name: Check out patch repository
         uses: actions/checkout@v4
         with:
@@ -176,69 +176,433 @@ jobs:
 
       - name: Apply patch
         working-directory: bun-source
-        shell: pwsh
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
+          set -euo pipefail
           git config core.autocrlf false
           git config core.eol lf
-          git checkout --force --detach $env:BUN_COMMIT
+          git checkout --force --detach "$BUN_COMMIT"
           git apply --check ../patches-repo/patches/bun-combined.patch
           git apply ../patches-repo/patches/bun-combined.patch
           git diff --check
           git status --short
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y automake ccache cmake coreutils g++-13 gcc-13 git golang libatomic1 libicu-dev libtool nasm ninja-build pkg-config ruby-full xz-utils wget
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 23
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      - name: Set up Bun bootstrap runtime
+      - name: Install pinned Rust toolchain
+        working-directory: bun-source
+        run: |
+          set -euo pipefail
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+          /usr/lib/llvm-23/bin/clang --version | head -n 1
+
+      - name: Install Bun bootstrap runtime
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.5
+          bun-version: ${{ env.BUN_VERSION }}
 
-      - name: Set up Visual Studio developer environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Build Bun for Windows x64
+      - name: Build Bun for Linux x64
         working-directory: bun-source
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          bun scripts/build.ts --profile=release
+        run: bun scripts/build.ts --profile=release
 
-      - name: Locate and verify executable
-        id: binary
+      - name: Locate and verify binary
         working-directory: bun-source
-        shell: pwsh
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          $binary = Get-ChildItem -Path build -Filter bun.exe -File -Recurse |
-            Select-Object -First 1 -ExpandProperty FullName
-          if (-not $binary) { throw 'bun.exe was not found under build/' }
+          set -euo pipefail
+          binary="$(find build -type f -name bun -perm -111 -print -quit)"
+          test -n "$binary"
+          file "$binary"
+          readelf -h "$binary" | grep -q 'X86-64'
+          "$binary" --version
+          name="bun-${BUN_VERSION}-linux-x64"
+          mkdir -p ../release-assets
+          install -m 755 "$binary" "../release-assets/$name"
+          (cd ../release-assets && sha256sum "$name" > "$name.sha256")
+          cat > ../release-assets/build-info-linux-x64.txt <<EOF
+          Bun version: $BUN_VERSION
+          Upstream commit: $BUN_COMMIT
+          Patch repository: $GITHUB_REPOSITORY
+          Patch commit: $GITHUB_SHA
+          Target: x86_64-unknown-linux-gnu
+          Profile: release
+          EOF
 
-          New-Item -ItemType Directory -Force -Path ../release-assets | Out-Null
-          Copy-Item $binary ../release-assets/bun.exe
-          & ../release-assets/bun.exe --version
-          if ($LASTEXITCODE -ne 0) { throw 'bun.exe --version failed' }
-
-          $hash = (Get-FileHash ../release-assets/bun.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  bun.exe" | Set-Content ../release-assets/bun-windows-x64.sha256 -Encoding ascii
-
-          @"
-          Bun version: 1.4.5
-          Upstream commit: $env:BUN_COMMIT
-          Patch repository: $env:GITHUB_REPOSITORY
-          Patch commit: $env:GITHUB_SHA
-          Target: x86_64-pc-windows-msvc
-          Toolchain: MSVC
-          "@ | Set-Content ../release-assets/build-info.txt -Encoding utf8
-
-      - name: Upload Windows x64 artifact
+      - name: Upload build assets
         uses: actions/upload-artifact@v4
         with:
-          name: bun-v1.4.5-windows-x64
+          name: bun-build-linux-x64
           path: release-assets/*
           if-no-files-found: error
           retention-days: 30
 
+  build-macos-x64:
+    name: Build macOS x64 (cross-compiled on Linux)
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: build-macos-x64
+      cancel-in-progress: false
+    timeout-minutes: 240
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - name: Check out patch repository
+        uses: actions/checkout@v4
+        with:
+          path: patches-repo
+
+      - name: Check out pinned Bun source
+        uses: actions/checkout@v4
+        with:
+          repository: oven-sh/bun
+          ref: ${{ env.BUN_COMMIT }}
+          path: bun-source
+          fetch-depth: 1
+
+      - name: Apply patch
+        working-directory: bun-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config core.autocrlf false
+          git config core.eol lf
+          git checkout --force --detach "$BUN_COMMIT"
+          git apply --check ../patches-repo/patches/bun-combined.patch
+          git apply ../patches-repo/patches/bun-combined.patch
+          git diff --check
+          git status --short
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y automake ccache cmake coreutils g++-13 gcc-13 git golang libatomic1 libicu-dev libtool nasm ninja-build pkg-config ruby-full xz-utils wget
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 23
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned Rust toolchain
+        working-directory: bun-source
+        run: |
+          set -euo pipefail
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+          /usr/lib/llvm-23/bin/clang --version | head -n 1
+
+      - name: Install Bun bootstrap runtime
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Build Bun for macOS x64
+        working-directory: bun-source
+        # Cross-compile: host clang + ld64.lld; the build script downloads the macOS SDK from Apple's CDN.
+        # --ci=on pins the deployment target to the upstream minimum.
+        run: bun scripts/build.ts --profile=release --os=darwin --arch=x64 --ci=on
+
+      - name: Locate and verify binary
+        working-directory: bun-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="$(find build -type f -name bun -perm -111 -print -quit)"
+          test -n "$binary"
+          file "$binary" | tee /dev/stderr | grep -q 'Mach-O 64-bit x86_64 executable'
+          name="bun-${BUN_VERSION}-macos-x64"
+          mkdir -p ../release-assets
+          install -m 755 "$binary" "../release-assets/$name"
+          (cd ../release-assets && sha256sum "$name" > "$name.sha256")
+          cat > ../release-assets/build-info-macos-x64.txt <<EOF
+          Bun version: $BUN_VERSION
+          Upstream commit: $BUN_COMMIT
+          Patch repository: $GITHUB_REPOSITORY
+          Patch commit: $GITHUB_SHA
+          Target: x86_64-apple-darwin
+          Profile: release (cross-compiled with clang on Linux, --os=darwin --arch=x64 --ci=on)
+          EOF
+
+      - name: Upload build assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: bun-build-macos-x64
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+  verify-macos-x64:
+    name: Smoke-test macOS x64 binary
+    needs: build-macos-x64
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - name: Download macOS build
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-build-macos-x64
+          path: dist
+
+      - name: Verify checksum and run bun
+        shell: bash
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          name="bun-${BUN_VERSION}-macos-x64"
+          shasum -a 256 -c "$name.sha256"
+          chmod +x "$name"
+          file "$name"
+          "./$name" --version
+
+  build-windows-x64:
+    name: Build Windows x64 (cross-compiled on Linux)
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: build-windows-x64
+      cancel-in-progress: false
+    timeout-minutes: 240
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
+      - name: Check out patch repository
+        uses: actions/checkout@v4
+        with:
+          path: patches-repo
+
+      - name: Check out pinned Bun source
+        uses: actions/checkout@v4
+        with:
+          repository: oven-sh/bun
+          ref: ${{ env.BUN_COMMIT }}
+          path: bun-source
+          fetch-depth: 1
+
+      - name: Apply patch
+        working-directory: bun-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config core.autocrlf false
+          git config core.eol lf
+          git checkout --force --detach "$BUN_COMMIT"
+          git apply --check ../patches-repo/patches/bun-combined.patch
+          git apply ../patches-repo/patches/bun-combined.patch
+          git diff --check
+          git status --short
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y automake ccache cmake coreutils g++-13 gcc-13 git golang libatomic1 libicu-dev libtool nasm ninja-build pkg-config ruby-full xz-utils wget
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 23
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned Rust toolchain
+        working-directory: bun-source
+        run: |
+          set -euo pipefail
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+          /usr/lib/llvm-23/bin/clang --version | head -n 1
+
+      - name: Install Bun bootstrap runtime
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Build Bun for Windows x64
+        working-directory: bun-source
+        # --ci=on makes the build script download the pinned xwin sysroot (MSVC CRT + Windows SDK).
+        run: bun scripts/build.ts --profile=windows-x64-release --ci=on
+
+      - name: Locate and verify executable
+        working-directory: bun-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="$(find build -type f -name bun.exe -print -quit)"
+          test -n "$binary"
+          file "$binary" | tee /dev/stderr | grep -q 'PE32+ executable.*x86-64'
+          name="bun-${BUN_VERSION}-windows-x64.exe"
+          mkdir -p ../release-assets
+          install -m 755 "$binary" "../release-assets/$name"
+          (cd ../release-assets && sha256sum "$name" > "$name.sha256")
+          cat > ../release-assets/build-info-windows-x64.txt <<EOF
+          Bun version: $BUN_VERSION
+          Upstream commit: $BUN_COMMIT
+          Patch repository: $GITHUB_REPOSITORY
+          Patch commit: $GITHUB_SHA
+          Target: x86_64-pc-windows-msvc
+          Profile: windows-x64-release (cross-compiled with clang-cl on Linux, --ci=on)
+          EOF
+
+      - name: Upload build assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: bun-build-windows-x64
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 30
+
+  verify-windows-x64:
+    name: Smoke-test Windows x64 binary
+    needs: build-windows-x64
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Download Windows build
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-build-windows-x64
+          path: dist
+
+      - name: Verify checksum and run bun.exe
+        shell: pwsh
+        working-directory: dist
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "bun-$env:BUN_VERSION-windows-x64.exe"
+          $expected = (Get-Content "$exe.sha256").Split(' ')[0].ToLowerInvariant()
+          $actual = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "SHA-256 mismatch: $expected != $actual" }
+          & ".\$exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'bun.exe --version failed' }
+
+  release-android-arm64:
+    name: Release arm64 Android (Termux)
+    if: github.ref == 'refs/heads/main'
+    needs: [build-android-arm64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build assets
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-build-android-arm64
+          path: release-assets
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bun-${{ env.BUN_VERSION }}_arm64_android
+          name: Bun ${{ env.BUN_VERSION }} — arm64 Android (Termux)
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          overwrite_files: true
+          generate_release_notes: true
+          body: |
+            Bun ${{ env.BUN_VERSION }} for arm64 Android (Termux), built from upstream commit `${{ env.BUN_COMMIT }}` with `patches/bun-combined.patch` applied.
+
+            Assets: `bun-${{ env.BUN_VERSION }}-android-arm64-termux`, its `.sha256` checksum and `build-info-android-arm64.txt`.
+          files: release-assets/*
+          fail_on_unmatched_files: true
+
+  release-linux-x64:
+    name: Release x64 Linux
+    if: github.ref == 'refs/heads/main'
+    needs: [build-linux-x64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build assets
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-build-linux-x64
+          path: release-assets
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bun-${{ env.BUN_VERSION }}_x64_linux
+          name: Bun ${{ env.BUN_VERSION }} — x64 Linux
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          overwrite_files: true
+          generate_release_notes: true
+          body: |
+            Bun ${{ env.BUN_VERSION }} for x64 Linux, built from upstream commit `${{ env.BUN_COMMIT }}` with `patches/bun-combined.patch` applied.
+
+            Assets: `bun-${{ env.BUN_VERSION }}-linux-x64`, its `.sha256` checksum and `build-info-linux-x64.txt`.
+          files: release-assets/*
+          fail_on_unmatched_files: true
+
+  release-macos-x64:
+    name: Release x64 macOS
+    if: github.ref == 'refs/heads/main'
+    needs: [build-macos-x64, verify-macos-x64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build assets
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-build-macos-x64
+          path: release-assets
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bun-${{ env.BUN_VERSION }}_x64_macos
+          name: Bun ${{ env.BUN_VERSION }} — x64 macOS
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          overwrite_files: true
+          generate_release_notes: true
+          body: |
+            Bun ${{ env.BUN_VERSION }} for x64 macOS, built from upstream commit `${{ env.BUN_COMMIT }}` with `patches/bun-combined.patch` applied.
+
+            Assets: `bun-${{ env.BUN_VERSION }}-macos-x64`, its `.sha256` checksum and `build-info-macos-x64.txt`.
+          files: release-assets/*
+          fail_on_unmatched_files: true
+
+  release-windows-x64:
+    name: Release x64 Windows
+    if: github.ref == 'refs/heads/main'
+    needs: [build-windows-x64, verify-windows-x64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download build assets
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-build-windows-x64
+          path: release-assets
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bun-${{ env.BUN_VERSION }}_x64_windows
+          name: Bun ${{ env.BUN_VERSION }} — x64 Windows
+          target_commitish: ${{ github.sha }}
+          draft: false
+          prerelease: false
+          overwrite_files: true
+          generate_release_notes: true
+          body: |
+            Bun ${{ env.BUN_VERSION }} for x64 Windows, built from upstream commit `${{ env.BUN_COMMIT }}` with `patches/bun-combined.patch` applied.
+
+            Assets: `bun-${{ env.BUN_VERSION }}-windows-x64.exe`, its `.sha256` checksum and `build-info-windows-x64.txt`.
+          files: release-assets/*
+          fail_on_unmatched_files: true
