@@ -1,0 +1,57 @@
+name: Publish existing Bun 1.4.5 builds
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/publish-existing-bun-builds.yml
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    name: Publish previously built binaries
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts from build run
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 48612145908
+          pattern: bun-build-*
+          path: release-assets
+
+      - name: Package platform builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          for dir in release-assets/bun-build-*; do
+            test -d "$dir"
+            name="$(basename "$dir")"
+            (cd release-assets && zip -qr "${name}.zip" "$name")
+          done
+          ls -lh release-assets/*.zip
+
+      - name: Create GitHub Release and attach builds
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bun-v1.4.5
+          target_commitish: 4704546360943653e1fc6ca9d585900645b17fa0
+          name: Bun 1.4.5 — multi-platform builds
+          body: |
+            Prebuilt Bun 1.4.5 binaries from GitHub Actions run #8.
+
+            Platforms:
+            - Android ARM64
+            - Linux x64
+            - macOS x64
+            - Windows x64
+
+            These assets reuse the successful builds from run #8; no compilation is performed by this publishing workflow.
+          draft: false
+          prerelease: false
+          files: release-assets/*.zip
