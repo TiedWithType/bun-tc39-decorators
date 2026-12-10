@@ -22,12 +22,12 @@ env:
 
 # Upstream Bun requires clang and rustc to share the same LLVM major version
 # (scripts/build/config.ts). Both come from pinned sources:
-#   - LLVM 23.x      -> apt.llvm.org (Linux) / Homebrew llvm@23 (macOS)
+#   - LLVM 23.x      -> apt.llvm.org (all jobs run on Linux)
 #   - Rust nightly   -> bun-source/rust-toolchain.toml (installed with `rustup toolchain install`)
-# LLVM 23.1.x has no Windows installer and no macOS x64 tarball, so Windows x64
-# is cross-compiled from Linux with the upstream `windows-x64-release` profile
-# (clang-cl + lld-link + an xwin sysroot, fetched by the build script with --ci=on)
-# and then smoke-tested on a real Windows runner.
+# LLVM 23.1.x has no Windows installer and no macOS x64 tarball, and `brew install llvm@23`
+# on macos-15-intel was still running after 12+ minutes, so Windows x64 and macOS x64 are
+# cross-compiled from Linux (upstream supports both) and then smoke-tested on real
+# Windows / macOS runners.
 
 jobs:
   build-android-arm64:
@@ -247,10 +247,15 @@ jobs:
           retention-days: 30
 
   build-macos-x64:
-    name: Build macOS x64
-    runs-on: macos-15-intel
-    timeout-minutes: 180
+    name: Build macOS x64 (cross-compiled on Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
     steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+
       - name: Check out patch repository
         uses: actions/checkout@v4
         with:
@@ -278,11 +283,12 @@ jobs:
           git status --short
 
       - name: Install build dependencies
-        shell: bash
         run: |
           set -euo pipefail
-          brew install llvm@23 cmake ninja nasm pkg-config go ccache
-          echo "$(brew --prefix llvm@23)/bin" >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y automake ccache cmake coreutils g++-13 gcc-13 git golang libatomic1 libicu-dev libtool nasm ninja-build pkg-config ruby-full xz-utils wget
+          wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- 23
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
           if ! command -v rustup >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
           fi
@@ -290,12 +296,11 @@ jobs:
 
       - name: Install pinned Rust toolchain
         working-directory: bun-source
-        shell: bash
         run: |
           set -euo pipefail
           rustup show active-toolchain || rustup toolchain install
           rustc -vV
-          "$(brew --prefix llvm@23)/bin/clang" --version | head -n 1
+          /usr/lib/llvm-23/bin/clang --version | head -n 1
 
       - name: Install Bun bootstrap runtime
         uses: oven-sh/setup-bun@v2
@@ -304,9 +309,9 @@ jobs:
 
       - name: Build Bun for macOS x64
         working-directory: bun-source
-        # --ci=on pins the deployment target to the upstream minimum, so the binary
-        # runs on older macOS releases instead of requiring the runner's SDK version.
-        run: bun scripts/build.ts --profile=release --ci=on
+        # Cross-compile: host clang + ld64.lld; the build script downloads the macOS SDK from Apple's CDN.
+        # --ci=on pins the deployment target to the upstream minimum.
+        run: bun scripts/build.ts --profile=release --os=darwin --arch=x64 --ci=on
 
       - name: Locate and verify binary
         working-directory: bun-source
@@ -315,20 +320,18 @@ jobs:
           set -euo pipefail
           binary="$(find build -type f -name bun -perm -111 -print -quit)"
           test -n "$binary"
-          file "$binary"
-          lipo -archs "$binary" | grep -qx 'x86_64'
-          "$binary" --version
+          file "$binary" | tee /dev/stderr | grep -q 'Mach-O 64-bit executable x86_64'
           name="bun-${BUN_VERSION}-macos-x64"
           mkdir -p ../release-assets
           install -m 755 "$binary" "../release-assets/$name"
-          (cd ../release-assets && shasum -a 256 "$name" > "$name.sha256")
+          (cd ../release-assets && sha256sum "$name" > "$name.sha256")
           cat > ../release-assets/build-info-macos-x64.txt <<EOF
           Bun version: $BUN_VERSION
           Upstream commit: $BUN_COMMIT
           Patch repository: $GITHUB_REPOSITORY
           Patch commit: $GITHUB_SHA
           Target: x86_64-apple-darwin
-          Profile: release (--ci=on)
+          Profile: release (cross-compiled with clang on Linux, --os=darwin --arch=x64 --ci=on)
           EOF
 
       - name: Upload build assets
@@ -338,6 +341,29 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
           retention-days: 30
+
+  verify-macos-x64:
+    name: Smoke-test macOS x64 binary
+    needs: build-macos-x64
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - name: Download macOS build
+        uses: actions/download-artifact@v4
+        with:
+          name: bun-build-macos-x64
+          path: dist
+
+      - name: Verify checksum and run bun
+        shell: bash
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          name="bun-${BUN_VERSION}-macos-x64"
+          shasum -a 256 -c "$name.sha256"
+          chmod +x "$name"
+          file "$name"
+          "./$name" --version
 
   build-windows-x64:
     name: Build Windows x64 (cross-compiled on Linux)
@@ -461,7 +487,7 @@ jobs:
   release:
     name: Publish GitHub release
     if: github.ref == 'refs/heads/main'
-    needs: [build-android-arm64, build-linux-x64, build-macos-x64, build-windows-x64, verify-windows-x64]
+    needs: [build-android-arm64, build-linux-x64, verify-macos-x64, build-windows-x64, verify-windows-x64]
     runs-on: ubuntu-24.04
     steps:
       - name: Download all build assets

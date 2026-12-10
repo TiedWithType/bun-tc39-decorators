@@ -70,10 +70,10 @@ The same workflow builds three more x86_64 targets from the pinned Bun 1.4.5 com
 | Target | Runner | Build |
 | --- | --- | --- |
 | Linux x64 | `ubuntu-24.04` | native, `--profile=release` |
-| macOS x64 | `macos-15-intel` | native, `--profile=release --ci=on` (Homebrew `llvm@23`) |
+| macOS x64 | `ubuntu-24.04` | cross-compiled, `--profile=release --os=darwin --arch=x64 --ci=on` |
 | Windows x64 | `ubuntu-24.04` | cross-compiled, `--profile=windows-x64-release --ci=on` |
 
-Upstream Bun requires clang and rustc to use the same LLVM major version, so every job installs the Rust nightly pinned in the Bun source's `rust-toolchain.toml` together with LLVM 23. LLVM 23.1.x has no Windows installer, so the Windows binary is cross-compiled with clang-cl and an xwin sysroot (downloaded by the build script), then verified on a real `windows-2022` runner: SHA-256 check and `bun.exe --version`. The release is published only after every job, including that smoke test, succeeds.
+Upstream Bun requires clang and rustc to use the same LLVM major version, so every job installs the Rust nightly pinned in the Bun source's `rust-toolchain.toml` together with LLVM 23. LLVM 23.1.x has no Windows installer, so the Windows binary is cross-compiled with clang-cl and an xwin sysroot, and the macOS binary with clang and the macOS SDK (both downloaded by the build script). Each is then verified on a real runner (`windows-2022` / `macos-15-intel`): SHA-256 check and `--version`. The release is published only after every job, including that smoke test, succeeds.
 
 Assets are published to the `bun-v1.4.5-patched` release as `bun-1.4.5-linux-x64`, `bun-1.4.5-macos-x64` and `bun-1.4.5-windows-x64.exe`, each with a `.sha256` file and a `build-info-<target>.txt`.
 
