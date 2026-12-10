@@ -507,6 +507,7 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          token: ${{ secrets.RELEASE_TOKEN }}
           tag_name: bun-${{ env.BUN_VERSION }}_arm64_android
           name: Bun ${{ env.BUN_VERSION }} — arm64 Android (Termux)
           target_commitish: ${{ github.sha }}
@@ -536,6 +537,7 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          token: ${{ secrets.RELEASE_TOKEN }}
           tag_name: bun-${{ env.BUN_VERSION }}_x64_linux
           name: Bun ${{ env.BUN_VERSION }} — x64 Linux
           target_commitish: ${{ github.sha }}
@@ -565,6 +567,7 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          token: ${{ secrets.RELEASE_TOKEN }}
           tag_name: bun-${{ env.BUN_VERSION }}_x64_macos
           name: Bun ${{ env.BUN_VERSION }} — x64 macOS
           target_commitish: ${{ github.sha }}
@@ -594,6 +597,7 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          token: ${{ secrets.RELEASE_TOKEN }}
           tag_name: bun-${{ env.BUN_VERSION }}_x64_windows
           name: Bun ${{ env.BUN_VERSION }} — x64 Windows
           target_commitish: ${{ github.sha }}
