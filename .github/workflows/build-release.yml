@@ -320,7 +320,7 @@ jobs:
           set -euo pipefail
           binary="$(find build -type f -name bun -perm -111 -print -quit)"
           test -n "$binary"
-          file "$binary" | tee /dev/stderr | grep -q 'Mach-O 64-bit executable x86_64'
+          file "$binary" | tee /dev/stderr | grep -q 'Mach-O 64-bit x86_64 executable'
           name="bun-${BUN_VERSION}-macos-x64"
           mkdir -p ../release-assets
           install -m 755 "$binary" "../release-assets/$name"
