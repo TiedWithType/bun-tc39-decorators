@@ -1,4 +1,4 @@
-name: Build and publish Bun 1.4.5 — all platforms
+name: Build and publish Bun 1.5.0 — all platforms
 # Rebuild trigger: regenerate all platform binaries on demand.
 
 on:
@@ -13,8 +13,10 @@ permissions:
   contents: write
 
 env:
-  BUN_COMMIT: a7733435cf40429e3b35c36072769df2052b80f1
-  BUN_VERSION: 1.4.5
+  BUN_COMMIT: 9749a871ac9f4fec0bc51eea60116890314e5e37
+  BUN_VERSION: 1.5.0
+  # Bootstrap runtime used to run scripts/build.ts (independent of the Bun version being built).
+  BUN_BOOTSTRAP_VERSION: 1.4.5
 
 # Upstream Bun requires clang and rustc to share the same LLVM major version
 # (scripts/build/config.ts). Both come from pinned sources:
@@ -111,7 +113,7 @@ jobs:
       - name: Install Bun bootstrap runtime
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version: ${{ env.BUN_BOOTSTRAP_VERSION }}
 
       - name: Build Bun for Android ARM64
         working-directory: bun-source
@@ -211,7 +213,7 @@ jobs:
       - name: Install Bun bootstrap runtime
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version: ${{ env.BUN_BOOTSTRAP_VERSION }}
 
       - name: Build Bun for Linux x64
         working-directory: bun-source
@@ -310,7 +312,7 @@ jobs:
       - name: Install Bun bootstrap runtime
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version: ${{ env.BUN_BOOTSTRAP_VERSION }}
 
       - name: Build Bun for macOS x64
         working-directory: bun-source
@@ -432,7 +434,7 @@ jobs:
       - name: Install Bun bootstrap runtime
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version: ${{ env.BUN_BOOTSTRAP_VERSION }}
 
       - name: Build Bun for Windows x64
         working-directory: bun-source
