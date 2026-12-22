@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 env:
-  BUN_COMMIT: 9749a871ac9f4fec0bc51eea60116890314e5e37
+  BUN_COMMIT: a2b8390d0219f0ac2aa111c22765b26c12ada62a
 
 jobs:
   native-platforms:

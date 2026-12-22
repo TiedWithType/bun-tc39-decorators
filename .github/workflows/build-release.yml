@@ -1,4 +1,4 @@
-name: Build and publish Bun 1.5.0 — all platforms
+name: Build and publish Bun 1.5.1 — all platforms
 # Rebuild trigger: regenerate all platform binaries on demand.
 
 on:
@@ -13,8 +13,8 @@ permissions:
   contents: write
 
 env:
-  BUN_COMMIT: 9749a871ac9f4fec0bc51eea60116890314e5e37
-  BUN_VERSION: 1.5.0
+  BUN_COMMIT: a2b8390d0219f0ac2aa111c22765b26c12ada62a
+  BUN_VERSION: 1.5.1
   # Bootstrap runtime used to run scripts/build.ts (independent of the Bun version being built).
   BUN_BOOTSTRAP_VERSION: 1.4.5
 

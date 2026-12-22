@@ -21,10 +21,10 @@ index a837b091f..a791a884a 100644
              // `Bun.spawn` throws when the opener is not installed. The URL is in the banner.
              console.log(`Could not open a browser. Open ${url}`);
 diff --git a/src/resolver/resolver.rs b/src/resolver/resolver.rs
-index 95e498661..9b51a7a76 100644
+index 2de80d913..d7d759407 100644
 --- a/src/resolver/resolver.rs
 +++ b/src/resolver/resolver.rs
-@@ -4292,15 +4292,18 @@ impl<'a> Resolver<'a> {
+@@ -4316,15 +4316,18 @@ impl<'a> Resolver<'a> {
                              // A permission-denied ancestor (sandboxed drive roots, x-only
                              // shared dirs) is treated as opaque and empty, like the
                              // ENOTDIR tolerance; the requested directory itself stays fatal.
@@ -46,7 +46,7 @@ index 95e498661..9b51a7a76 100644
                                      bstr::BStr::new(queue_top_path),
                                      bstr::BStr::new(err.name())
                                  );
-@@ -4335,7 +4338,7 @@ impl<'a> Resolver<'a> {
+@@ -4359,7 +4362,7 @@ impl<'a> Resolver<'a> {
                  }
              };
  
@@ -55,7 +55,7 @@ index 95e498661..9b51a7a76 100644
              // an opaque directory; there is nothing to track or close then.
              if !queue_top.fd.is_valid() && open_dir.is_valid() {
                  Fs::FileSystem::set_max_fd(open_dir.native());
-@@ -4381,7 +4384,7 @@ impl<'a> Resolver<'a> {
+@@ -4405,7 +4408,7 @@ impl<'a> Resolver<'a> {
              let dir_entries_option =
                  match entries_map.fresh_listing(&cached_dir_entry_result, self.generation) {
                      Some(cached) => cached,
@@ -86,7 +86,7 @@ index 1aabe365d..c7e77d1d2 100644
    export const __legacyDecorateParamTS: unique symbol;
    export const __legacyMetadataTS: unique symbol;
 diff --git a/src/runtime/bake/hmr-module.ts b/src/runtime/bake/hmr-module.ts
-index 35459d2da..736f7d7df 100644
+index 3d2f005f2..d6a3e72c3 100644
 --- a/src/runtime/bake/hmr-module.ts
 +++ b/src/runtime/bake/hmr-module.ts
 @@ -19,6 +19,10 @@ import {
@@ -100,7 +100,7 @@ index 35459d2da..736f7d7df 100644
    __rawTemplate,
    __runInitializers,
    __using,
-@@ -1494,6 +1498,10 @@ registerSynthetic("bun:wrap", {
+@@ -1548,6 +1552,10 @@ registerSynthetic("bun:wrap", {
    __runInitializers,
    __privateAdd,
    __privateGet,
