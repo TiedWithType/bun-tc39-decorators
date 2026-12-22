@@ -42,8 +42,10 @@ The repository currently provides an automated, verified build workflow for **An
 To reproduce the build manually, first apply the patch as described above, then install and configure the same build dependencies used by [the release workflow](.github/workflows/build-release.yml). From the root of the checked-out Bun source tree, run:
 
 ```sh
-bun scripts/build.ts --profile=android-release
+bun scripts/build.ts --profile=android-release --trimmable=on
 ```
+
+`--trimmable=on` is required for `bun build --compile --trim`; without it the build fails with `NoTrimTable`.
 
 The build script writes its output under the Bun `build/` directory. Locate the executable and verify it before installing it:
 

@@ -117,7 +117,7 @@ jobs:
 
       - name: Build Bun for Android ARM64
         working-directory: bun-source
-        run: bun scripts/build.ts --profile=android-release
+        run: bun scripts/build.ts --profile=android-release --trimmable=on
 
       - name: Locate and verify binary
         working-directory: bun-source
@@ -217,7 +217,7 @@ jobs:
 
       - name: Build Bun for Linux x64
         working-directory: bun-source
-        run: bun scripts/build.ts --profile=release
+        run: bun scripts/build.ts --profile=release --trimmable=on
 
       - name: Locate and verify binary
         working-directory: bun-source
@@ -229,6 +229,11 @@ jobs:
           file "$binary"
           readelf -h "$binary" | grep -q 'X86-64'
           "$binary" --version
+          # Fails with NoTrimTable if the build was linked without --trimmable=on.
+          smoke="$(mktemp -d)"
+          echo 'console.log("trim ok")' > "$smoke/main.js"
+          "$binary" build --compile --trim --aot "$smoke/main.js" --outfile "$smoke/app"
+          test "$("$smoke/app")" = "trim ok"
           name="bun-${BUN_VERSION}-linux-x64"
           mkdir -p ../release-assets
           install -m 755 "$binary" "../release-assets/$name"
@@ -318,7 +323,7 @@ jobs:
         working-directory: bun-source
         # Cross-compile: host clang + ld64.lld; the build script downloads the macOS SDK from Apple's CDN.
         # --ci=on pins the deployment target to the upstream minimum.
-        run: bun scripts/build.ts --profile=release --os=darwin --arch=x64 --ci=on
+        run: bun scripts/build.ts --profile=release --os=darwin --arch=x64 --ci=on --trimmable=on
 
       - name: Locate and verify binary
         working-directory: bun-source
@@ -439,7 +444,7 @@ jobs:
       - name: Build Bun for Windows x64
         working-directory: bun-source
         # --ci=on makes the build script download the pinned xwin sysroot (MSVC CRT + Windows SDK).
-        run: bun scripts/build.ts --profile=windows-x64-release --ci=on
+        run: bun scripts/build.ts --profile=windows-x64-release --ci=on --trimmable=on
 
       - name: Locate and verify executable
         working-directory: bun-source
