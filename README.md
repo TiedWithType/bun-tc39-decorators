@@ -9,6 +9,8 @@ This patch combines two focused sets of changes:
 - **TC39 decorators and HMR:** makes the decorator helpers available through the synthetic `bun:wrap` module in client-side and server-side Hot Module Replacement (HMR).
 - **Android / Termux compatibility:** addresses path handling in shared storage, opening URLs, and package-binary installation behavior, including symlink protection.
 
+- **`bun upgrade` from this repository:** installs the newest release published here for the current platform (Android ARM64, Linux x64 glibc, macOS x64, Windows x64), checked against the asset's SHA-256 digest. Official Bun releases are never installed, and `--canary` / `--profile` are refused. A rebuilt release with the same version is picked up too. `GITHUB_TOKEN` is used if set.
+
 It also includes regression tests covering the affected decorator, HMR, path-handling, and package-installation behavior.
 
 The patch is intended for the specified Bun 1.5.0 source revision.

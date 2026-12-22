@@ -234,6 +234,8 @@ jobs:
           echo 'console.log("trim ok")' > "$smoke/main.js"
           "$binary" build --compile --trim --aot "$smoke/main.js" --outfile "$smoke/app"
           test "$("$smoke/app")" = "trim ok"
+          # bun upgrade must install from this repository (test added by the patch).
+          "$binary" test ./test/cli/install/bun-upgrade-fork.test.ts
           name="bun-${BUN_VERSION}-linux-x64"
           mkdir -p ../release-assets
           install -m 755 "$binary" "../release-assets/$name"

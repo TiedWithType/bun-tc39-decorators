@@ -111,6 +111,701 @@ index 35459d2da..736f7d7df 100644
    __using,
    __callDispose,
    __rawTemplate,
+diff --git a/src/runtime/cli/upgrade_command.rs b/src/runtime/cli/upgrade_command.rs
+index 29e4bbc93..12482a5ee 100644
+--- a/src/runtime/cli/upgrade_command.rs
++++ b/src/runtime/cli/upgrade_command.rs
+@@ -1,8 +1,5 @@
+-use bun_collections::VecExt;
+-use std::sync::Arc;
+-
+ use bun_alloc::Arena as Bump;
+-use bun_archive::input::Input;
++use bun_collections::VecExt;
+ use bun_core::MutableString;
+ use bun_core::UnwrapOrOom as _;
+ use bun_core::fmt::PushFmt as _;
+@@ -12,7 +9,6 @@ use bun_dotenv as DotEnv;
+ use bun_http::{self as HTTP, headers};
+ use bun_install::integrity::{Integrity, Tag as IntegrityTag};
+ use bun_parsers::json as JSON;
+-use bun_paths::{self, SEP_STR};
+ use bun_resolver::fs;
+ use bun_sys as sys;
+ use bun_url::URL;
+@@ -22,6 +18,41 @@ use crate::api::bun::process::Status;
+ use crate::api::bun::process::sync as spawn_sync;
+ use crate::cli::Command;
+ 
++/// `bun upgrade` installs the patched builds published here, not oven-sh/bun.
++const UPDATE_REPO: &str = "TiedWithType/bun-tc39-decorators";
++
++/// `(release tag suffix, asset name suffix)` of the build for this platform:
++/// tag `bun-X.Y.Z_<tag>`, asset `bun-X.Y.Z-<asset>`, a bare executable.
++const UPDATE_TARGET: Option<(&str, &str)> =
++    if cfg!(all(target_os = "android", target_arch = "aarch64")) {
++        Some(("arm64_android", "android-arm64-termux"))
++    } else if cfg!(all(
++        target_os = "linux",
++        target_arch = "x86_64",
++        not(target_env = "musl")
++    )) {
++        Some(("x64_linux", "linux-x64"))
++    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
++        Some(("x64_macos", "macos-x64"))
++    } else if cfg!(all(windows, target_arch = "x86_64")) {
++        Some(("x64_windows", "windows-x64.exe"))
++    } else {
++        None
++    };
++
++fn release_number(version: &[u8]) -> Option<(u32, u32, u32)> {
++    let mut parts = core::str::from_utf8(version)
++        .ok()?
++        .split('.')
++        .map(str::parse::<u32>);
++    let number = (
++        parts.next()?.ok()?,
++        parts.next()?.ok()?,
++        parts.next()?.ok()?,
++    );
++    parts.next().is_none().then_some(number)
++}
++
+ // `sync::Options.argv` is `Vec<Box<[u8]>>` (owns its rows). Helper
+ // to build it from borrowed slices.
+ #[inline]
+@@ -99,18 +130,6 @@ impl Version {
+     pub(crate) const ZIP_FILENAME: &'static str =
+         const_format::concatcp!(Version::FOLDER_NAME, ".zip");
+ 
+-    pub(crate) const PROFILE_FOLDER_NAME: &'static str =
+-        const_format::concatcp!("bun-", Version::TRIPLET, Version::SUFFIX, "-profile");
+-    pub(crate) const PROFILE_ZIP_FILENAME: &'static str =
+-        const_format::concatcp!(Version::PROFILE_FOLDER_NAME, ".zip");
+-
+-    const CURRENT_VERSION: &'static str =
+-        const_format::concatcp!("bun-v", Global::package_json_version);
+-
+-    pub(crate) fn is_current(&self) -> bool {
+-        &*self.tag == Self::CURRENT_VERSION.as_bytes()
+-    }
+-
+     pub(crate) fn parse_asset_digest(buf: &[u8]) -> Integrity {
+         const PREFIX: &[u8] = b"sha256:";
+         const HEX_LEN: usize = 64;
+@@ -156,7 +175,6 @@ impl UpgradeCommand {
+     pub(crate) fn get_latest_version<const SILENT: bool>(
+         env_loader: &mut DotEnv::Loader,
+         refresher: &mut Progress::Progress,
+-        use_profile: bool,
+     ) -> crate::Result<Option<Version>> {
+         let mut headers_buf: Vec<u8> = Self::DEFAULT_GITHUB_HEADERS.to_vec();
+ 
+@@ -185,8 +203,9 @@ impl UpgradeCommand {
+         // the buffers in the process-lifetime CLI arena.
+         let url_buf: &'static mut Vec<u8> = crate::cli::cli_arena().alloc(Vec::new());
+         url_buf.push_fmt(format_args!(
+-            "https://{}/repos/Jarred-Sumner/bun-releases-for-updater/releases/latest",
++            "https://{}/repos/{}/releases?per_page=100",
+             bstr::BStr::new(github_api_domain),
++            UPDATE_REPO,
+         ));
+         let api_url = URL::parse(&url_buf[..]);
+ 
+@@ -293,178 +312,99 @@ impl UpgradeCommand {
+             return Ok(None);
+         }
+ 
+-        let mut version = Version {
+-            zip_url: Box::default(),
+-            tag: Box::default(),
+-            size: 0,
+-            digest: Integrity::default(),
++        let Some((tag_suffix, asset_suffix)) = UPDATE_TARGET else {
++            refresher.end();
++            refresher.refresh();
++            bun_core::pretty_errorln!(
++                "<r><red>error<r><d>:<r> {} publishes no build for this platform ({})",
++                UPDATE_REPO,
++                Version::TRIPLET
++            );
++            Global::exit(1);
+         };
+ 
+-        if !expr.is_object() {
+-            if !SILENT {
+-                refresher.end();
+-                refresher.refresh();
+-
+-                bun_core::pretty_errorln!(
+-                    "<r><red>error<r><d>:<r> unexpected response from GitHub: expected a JSON object but received {:?}",
+-                    core::mem::discriminant(&expr.data)
+-                );
+-                Global::exit(1);
+-            }
+-
+-            return Ok(None);
+-        }
+-
+-        if let Some(tag_name_) = expr.as_property(b"tag_name") {
+-            if let Some(tag_name) = tag_name_.expr.as_utf8_string_literal() {
+-                version.tag = Box::<[u8]>::from(tag_name);
+-            }
+-        }
++        let Some(releases) = expr.data.e_array() else {
++            refresher.end();
++            refresher.refresh();
++            bun_core::pretty_errorln!(
++                "<r><red>error<r><d>:<r> unexpected response from GitHub: expected a list of releases"
++            );
++            Global::exit(1);
++        };
+ 
+-        if version.tag.is_empty() {
+-            if !SILENT {
+-                refresher.end();
+-                refresher.refresh();
++        // Copies out of the parsed JSON: a `Query` is a temporary.
++        let text = |object: &bun_ast::Expr, key: &[u8]| -> Option<Vec<u8>> {
++            let property = object.as_property(key)?;
++            property.expr.as_utf8_string_literal().map(<[u8]>::to_vec)
++        };
++        let is_true = |object: &bun_ast::Expr, key: &[u8]| {
++            object.as_property(key).and_then(|p| p.expr.as_bool()) == Some(true)
++        };
+ 
+-                bun_core::pretty_errorln!(
+-                    "<r><red>error<r><d>:<r> unexpected response from GitHub: the release has no <b>tag_name<r>\n{}",
+-                    // `version.buf` is still empty at this point;
+-                    // print the raw payload instead.
+-                    bstr::BStr::new(metadata_body.list.as_slice())
+-                );
+-                Global::exit(1);
++        let tail = format!("_{tag_suffix}").into_bytes();
++        let mut newest: Option<((u32, u32, u32), Vec<u8>, bun_ast::Expr)> = None;
++        for release in releases.items.slice() {
++            if is_true(release, b"draft") || is_true(release, b"prerelease") {
++                continue;
+             }
+-
+-            return Ok(None);
+-        }
+-
+-        'get_asset: {
+-            let Some(assets_) = expr.as_property(b"assets") else {
+-                break 'get_asset;
++            let Some(tag) = text(release, b"tag_name") else {
++                continue;
+             };
+-            // `bun_ast::Expr` only exposes the raw `EArray` payload,
+-            // so unwrap it and iterate `items` directly.
+-            let Some(assets) = assets_.expr.data.e_array() else {
+-                break 'get_asset;
++            let Some(version) = tag
++                .strip_prefix(b"bun-")
++                .and_then(|rest| rest.strip_suffix(tail.as_slice()))
++            else {
++                continue;
+             };
++            let Some(number) = release_number(version) else {
++                continue;
++            };
++            if newest.as_ref().is_none_or(|(best, ..)| number > *best) {
++                newest = Some((number, version.to_vec(), *release));
++            }
++        }
+ 
+-            for asset in assets.items.slice() {
+-                if let Some(content_type) = asset.as_property(b"content_type") {
+-                    let Some(content_type_) = content_type.expr.as_utf8_string_literal() else {
+-                        continue;
+-                    };
+-                    if bun_core::env::IS_DEBUG {
+-                        bun_core::prettyln!("Content-type: {}", bstr::BStr::new(content_type_));
+-                        Output::flush();
+-                    }
+-
+-                    if content_type_ != b"application/zip" {
+-                        continue;
+-                    }
++        if let Some((_, version, release)) = newest {
++            let asset_name = [b"bun-", &version[..], b"-", asset_suffix.as_bytes()].concat();
++            let assets = release
++                .as_property(b"assets")
++                .and_then(|p| p.expr.data.e_array());
++            for asset in assets.iter().flat_map(|assets| assets.items.slice()) {
++                if text(asset, b"name").as_ref() != Some(&asset_name) {
++                    continue;
+                 }
+-
+-                if let Some(name_) = asset.as_property(b"name") {
+-                    if let Some(name) = name_.expr.as_utf8_string_literal() {
+-                        if bun_core::env::IS_DEBUG {
+-                            let filename = if !use_profile {
+-                                Version::ZIP_FILENAME
+-                            } else {
+-                                Version::PROFILE_ZIP_FILENAME
+-                            };
+-                            bun_core::prettyln!(
+-                                "Comparing {} vs {}",
+-                                bstr::BStr::new(name),
+-                                filename
+-                            );
+-                            Output::flush();
+-                        }
+-
+-                        if !use_profile && name != Version::ZIP_FILENAME.as_bytes() {
+-                            continue;
+-                        }
+-                        if use_profile && name != Version::PROFILE_ZIP_FILENAME.as_bytes() {
+-                            continue;
+-                        }
+-
+-                        version.zip_url = match asset.as_property(b"browser_download_url") {
+-                            Some(p) => match p.expr.as_utf8_string_literal() {
+-                                Some(s) => Box::<[u8]>::from(s),
+-                                None => break 'get_asset,
+-                            },
+-                            None => break 'get_asset,
+-                        };
+-                        if bun_core::env::IS_DEBUG {
+-                            bun_core::prettyln!("Found Zip {}", bstr::BStr::new(&*version.zip_url));
+-                            Output::flush();
+-                        }
+-
+-                        if let Some(digest_) = asset.as_property(b"digest") {
+-                            if let Some(digest) = digest_.expr.as_utf8_string_literal() {
+-                                version.digest = Version::parse_asset_digest(digest);
+-                            }
+-                        }
+-
+-                        if let Some(size_) = asset.as_property(b"size") {
+-                            if let bun_ast::ExprData::ENumber(n) = &size_.expr.data {
+-                                version.size = (n.value().ceil() as i32).max(0).unsigned_abs();
+-                            }
+-                        }
+-                        return Ok(Some(version));
++                let Some(url) = text(asset, b"browser_download_url") else {
++                    break;
++                };
++                let mut size = 0;
++                if let Some(size_) = asset.as_property(b"size") {
++                    if let bun_ast::ExprData::ENumber(n) = &size_.expr.data {
++                        size = (n.value().ceil() as i32).max(0).unsigned_abs();
+                     }
+                 }
++                return Ok(Some(Version {
++                    zip_url: url.into_boxed_slice(),
++                    tag: [b"bun-v", &version[..]].concat().into_boxed_slice(),
++                    size,
++                    digest: text(asset, b"digest")
++                        .map(|digest| Version::parse_asset_digest(&digest))
++                        .unwrap_or_default(),
++                }));
+             }
+         }
+ 
+-        if !SILENT {
+-            refresher.end();
+-            refresher.refresh();
+-            bun_core::pretty_errorln!(
+-                "Bun v{} is out, but not for this platform ({}) yet.",
+-                bstr::BStr::new(&version.name()),
+-                Version::TRIPLET
+-            );
+-
+-            Global::exit(0);
+-        }
+-
+-        Ok(None)
++        refresher.end();
++        refresher.refresh();
++        bun_core::pretty_errorln!(
++            "<r><red>error<r><d>:<r> no release of {} has a build for this platform ({})",
++            UPDATE_REPO,
++            Version::TRIPLET
++        );
++        Global::exit(1);
+     }
+ 
+-    const EXE_SUFFIX: &'static str = if cfg!(windows) { ".exe" } else { "" };
+-
+-    const EXE_SUBPATH: &'static str = const_format::concatcp!(
+-        Version::FOLDER_NAME,
+-        SEP_STR,
+-        "bun",
+-        UpgradeCommand::EXE_SUFFIX
+-    );
+-    const PROFILE_EXE_SUBPATH: &'static str = const_format::concatcp!(
+-        Version::PROFILE_FOLDER_NAME,
+-        SEP_STR,
+-        "bun-profile",
+-        UpgradeCommand::EXE_SUFFIX
+-    );
+-
+-    const MANUAL_UPGRADE_COMMAND: &'static str = {
+-        #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+-        {
+-            "curl -fsSL https://bun.com/install | bash"
+-        }
+-        #[cfg(target_os = "windows")]
+-        {
+-            "powershell -c 'irm bun.sh/install.ps1|iex'"
+-        }
+-        #[cfg(not(any(
+-            target_os = "linux",
+-            target_os = "android",
+-            target_os = "macos",
+-            target_os = "windows"
+-        )))]
+-        {
+-            // No install script exists for this platform; point at the docs instead.
+-            "(no install script for this platform — see https://bun.com/docs/installation)"
+-        }
+-    };
++    const MANUAL_UPGRADE_COMMAND: &'static str =
++        "download it from https://github.com/TiedWithType/bun-tc39-decorators/releases";
+ 
+     #[cold]
+     pub(crate) fn exec(ctx: Command::Context) -> crate::Result<()> {
+@@ -504,72 +444,58 @@ impl UpgradeCommand {
+         let mut env_loader = DotEnv::Loader::init();
+         env_loader.load_process();
+ 
+-        let use_canary: bool = 'brk: {
+-            let default_use_canary = Environment::IS_CANARY;
+-
+-            if default_use_canary && argv_contains(b"--stable") {
+-                break 'brk false;
+-            }
+-
+-            break 'brk (env_loader.map.get(b"BUN_CANARY").unwrap_or(b"0") == b"1")
+-                || argv_contains(b"--canary")
+-                || default_use_canary;
+-        };
+-
+-        let use_profile = argv_contains(b"--profile");
++        if argv_contains(b"--canary") || argv_contains(b"--profile") {
++            bun_core::pretty_errorln!(
++                "<r><red>error<r><d>:<r> {} publishes no canary or profile builds",
++                UPDATE_REPO
++            );
++            return Ok(1);
++        }
+ 
+-        let mut version: Version = if !use_canary {
++        let mut version: Version = {
+             let refresher = &mut Progress::Progress::default();
+             refresher.start(b"Fetching version tags", 0);
+ 
+-            let Some(version) =
+-                Self::get_latest_version::<false>(&mut env_loader, refresher, use_profile)?
++            let Some(version) = Self::get_latest_version::<false>(&mut env_loader, refresher)?
+             else {
+                 return Ok(0);
+             };
+ 
+             refresher.end();
+             refresher.refresh();
++            version
++        };
+ 
+-            if !Environment::IS_CANARY {
+-                if version.is_current() {
+-                    bun_core::pretty_errorln!(
+-                        "<r><green>Congrats!<r> You're already on the latest version of Bun <d>(which is v{})<r>",
+-                        bstr::BStr::new(&version.name())
+-                    );
+-                    Global::exit(0);
+-                }
+-            }
++        if !version.digest.tag.is_supported() {
++            Output::err_generic("The release has no SHA-256 digest. Cancelled upgrade", ());
++            return Ok(1);
++        }
+ 
+-            if !Environment::IS_CANARY {
+-                bun_core::pretty_errorln!(
+-                    "<r><b>Bun <cyan>v{}<r> is out<r>! You're on <blue>v{}<r>\n",
+-                    bstr::BStr::new(&version.name()),
+-                    Global::package_json_version
+-                );
+-            } else {
+-                bun_core::pretty_errorln!(
+-                    "<r><b>Downgrading from Bun <blue>{}-canary<r> to Bun <cyan>v{}<r><r>\n",
+-                    Global::package_json_version,
+-                    bstr::BStr::new(&version.name())
+-                );
+-            }
+-            Output::flush();
++        // A release is rebuilt in place under the same version, so the bytes,
++        // not the version number, say whether it is installed.
++        let installed =
++            bun_core::self_exe_path().map_err(|_| crate::Error::UpgradeFailedMissingExecutable)?;
++        let is_installed =
++            sys::File::openat(sys::Fd::cwd(), installed.as_bytes(), sys::O::RDONLY, 0)
++                .and_then(|file| file.read_to_end())
++                .is_ok_and(|bytes| version.digest.verify(&bytes));
++        let is_older = release_number(&version.name())
++            < release_number(Global::package_json_version.as_bytes());
++        if is_installed || is_older {
++            bun_core::pretty_errorln!(
++                "<r><green>Congrats!<r> You're already on the latest version of Bun <d>(which is v{})<r>",
++                Global::package_json_version
++            );
++            return Ok(0);
++        }
+ 
+-            version
+-        } else {
+-            Version {
+-                tag: b"canary"[..].into(),
+-                zip_url: const_format::concatcp!(
+-                    "https://github.com/oven-sh/bun/releases/download/canary/",
+-                    Version::ZIP_FILENAME
+-                )
+-                .as_bytes()
+-                .into(),
+-                size: 0,
+-                digest: Integrity::default(),
+-            }
+-        };
++        bun_core::pretty_errorln!(
++            "<r><b>Bun <cyan>v{}<r> from {} is available<r>! You're on <blue>v{}<r>\n",
++            bstr::BStr::new(&version.name()),
++            UPDATE_REPO,
++            Global::package_json_version
++        );
++        Output::flush();
+ 
+         let zip_url_bytes = core::mem::take(&mut version.zip_url);
+         let zip_url = URL::parse(&zip_url_bytes);
+@@ -597,17 +523,7 @@ impl UpgradeCommand {
+             let response = async_http.send_sync(zip_file_buffer)?;
+ 
+             match response.status_code() {
+-                404 => {
+-                    if use_canary {
+-                        bun_core::pretty_errorln!(
+-                            "<r><red>error:<r> Canary builds are not available for this platform yet\n\n   Release: <cyan>https://github.com/oven-sh/bun/releases/tag/canary<r>\n  Filename: <b>{}<r>\n",
+-                            Version::ZIP_FILENAME
+-                        );
+-                        Global::exit(1);
+-                    }
+-
+-                    return Err(crate::Error::HTTP404);
+-                }
++                404 => return Err(crate::Error::HTTP404),
+                 403 => return Err(crate::Error::HTTPForbidden),
+                 429 => return Err(crate::Error::HTTPTooManyRequests),
+                 499..=599 => return Err(crate::Error::GitHubIsDown),
+@@ -691,36 +607,35 @@ impl UpgradeCommand {
+             let tmpdir_z: &ZStr = &tmpdir_path;
+             let _ = sys::chdir(tmpdir_z);
+ 
+-            let exe: &[u8] = if use_profile {
+-                Self::PROFILE_EXE_SUBPATH.as_bytes()
+-            } else {
+-                Self::EXE_SUBPATH.as_bytes()
+-            };
++            let exe: &[u8] = if cfg!(windows) { b"bun.exe" } else { b"bun" };
+ 
+-            let zip = Input::Memory(Arc::new(core::mem::take(&mut zip_file_buffer.list)));
+             // The executable has to run for all who share the installation.
+             let umask = sys::umask(0o022);
+-            let unzipped =
+-                bun_archive::zip::extract(zip, tmpdir_z.as_bytes(), None, None, <_>::default());
++            let written = sys::File::openat(
++                save_dir.fd(),
++                exe,
++                sys::O::WRONLY | sys::O::CREAT | sys::O::TRUNC,
++                0o755,
++            )
++            .and_then(|file| file.write_all(zip_file_buffer.slice()));
+             sys::umask(umask);
+-            if let Err(err) = unzipped {
++            if let Err(err) = written {
+                 let _ = save_dir.delete_children();
+-                bun_core::pretty_errorln!(
+-                    "<r><red>error:<r> Failed to unzip the download: {}",
+-                    bun_fmt::EscapeControlChars(err)
++                Output::err_generic(
++                    "Failed to save the download: {}",
++                    (bstr::BStr::new(err.name()),),
+                 );
+                 return Ok(1);
+             }
+             let unpacked = sys::DeleteTreeOnDrop::new(&save_dir_, version_name_z);
+             {
+-                let verify_argv: [&[u8]; 2] = [
+-                    exe,
+-                    if use_canary {
+-                        b"--revision"
+-                    } else {
+-                        b"--version"
+-                    },
+-                ];
++                // `./bun`: a bare name would be looked up in PATH.
++                let exe_path: &[u8] = if cfg!(windows) {
++                    b".\\bun.exe"
++                } else {
++                    b"./bun"
++                };
++                let verify_argv: [&[u8]; 2] = [exe_path, b"--version"];
+ 
+                 // Diagnostic output is capped at 512 bytes by slicing the captured
+                 // stdout below (`..min(len, 512)`).
+@@ -783,28 +698,19 @@ impl UpgradeCommand {
+                     return Ok(1);
+                 }
+ 
+-                // It should run successfully
+-                // but we don't care about the version number if we're doing a canary build
+-                if use_canary {
+-                    let version_string = result.stdout.as_slice();
+-                    if let Some(i) = strings::index_of_char(version_string, b'+') {
+-                        version.tag = version_string[(i as usize + 1)..].into();
+-                    }
+-                } else {
+-                    let mut version_string = result.stdout.as_slice();
+-                    if let Some(i) = strings::index_of_char(version_string, b' ') {
+-                        version_string = &version_string[..i as usize];
+-                    }
++                let mut version_string = result.stdout.as_slice();
++                if let Some(i) = strings::index_of_char(version_string, b' ') {
++                    version_string = &version_string[..i as usize];
++                }
+ 
+-                    let trimmed = bun_core::trim(version_string, b" \n\r\t");
+-                    if trimmed != version_name.as_slice() {
+-                        bun_core::pretty_errorln!(
+-                            "<r><red>error<r>: The downloaded version of Bun (<red>{}<r>) doesn't match the expected version (<b>{}<r>)<r>. Cancelled upgrade",
+-                            bstr::BStr::new(&version_string[..version_string.len().min(512)]),
+-                            bstr::BStr::new(&version_name)
+-                        );
+-                        return Ok(1);
+-                    }
++                let trimmed = bun_core::trim(version_string, b" \n\r\t");
++                if trimmed != version_name.as_slice() {
++                    bun_core::pretty_errorln!(
++                        "<r><red>error<r>: The downloaded version of Bun (<red>{}<r>) doesn't match the expected version (<b>{}<r>)<r>. Cancelled upgrade",
++                        bstr::BStr::new(&version_string[..version_string.len().min(512)]),
++                        bstr::BStr::new(&version_name)
++                    );
++                    return Ok(1);
+                 }
+             }
+ 
+@@ -839,78 +745,6 @@ impl UpgradeCommand {
+ 
+             let exe_z: &ZStr = &bun_paths::Path::from(exe);
+ 
+-            if use_canary {
+-                // Check if the versions are the same
+-                let target_stat = match sys::fstatat(&target_dir, target_filename) {
+-                    Ok(s) => s,
+-                    Err(err) => {
+-                        bun_core::pretty_errorln!(
+-                            "<r><red>error:<r> could not stat the installed bun {}: {}",
+-                            bstr::BStr::new(destination_executable),
+-                            bstr::BStr::new(err.name())
+-                        );
+-                        return Ok(1);
+-                    }
+-                };
+-
+-                let dest_stat = match sys::fstatat(&save_dir, exe_z) {
+-                    Ok(s) => s,
+-                    Err(err) => {
+-                        bun_core::pretty_errorln!(
+-                            "<r><red>error:<r> could not stat the downloaded bun {}: {}",
+-                            bstr::BStr::new(exe),
+-                            bstr::BStr::new(err.name())
+-                        );
+-                        return Ok(1);
+-                    }
+-                };
+-
+-                if target_stat.st_size == dest_stat.st_size && target_stat.st_size > 0 {
+-                    let mut input_buf = vec![0u8; target_stat.st_size as usize];
+-
+-                    let target_hash = hash(
+-                        match target_dir
+-                            .open_file(target_filename.as_bytes(), sys::O::RDONLY, 0)
+-                            .and_then(|f| f.read_all(&mut input_buf))
+-                        {
+-                            Ok(n) => &input_buf[..n],
+-                            Err(err) => {
+-                                bun_core::pretty_errorln!(
+-                                    "<r><red>error:<r> Failed to read the installed bun {}: {}",
+-                                    bstr::BStr::new(destination_executable),
+-                                    bstr::BStr::new(err.name())
+-                                );
+-                                return Ok(1);
+-                            }
+-                        },
+-                    );
+-
+-                    let source_hash = hash(
+-                        match save_dir
+-                            .open_file(exe, sys::O::RDONLY, 0)
+-                            .and_then(|f| f.read_all(&mut input_buf))
+-                        {
+-                            Ok(n) => &input_buf[..n],
+-                            Err(err) => {
+-                                bun_core::pretty_errorln!(
+-                                    "<r><red>error:<r> Failed to read the downloaded bun {}: {}",
+-                                    bstr::BStr::new(exe),
+-                                    bstr::BStr::new(err.name())
+-                                );
+-                                return Ok(1);
+-                            }
+-                        },
+-                    );
+-
+-                    if target_hash == source_hash {
+-                        bun_core::pretty_errorln!(
+-                            "<r><green>Congrats!<r> You're already on the latest <b>canary<r><green> build of Bun\n\nTo downgrade to the latest stable release, run <b><cyan>bun upgrade --stable<r>\n"
+-                        );
+-                        return Ok(0);
+-                    }
+-                }
+-            }
+-
+             if env_loader.map.get(b"BUN_DRY_RUN").is_none() {
+                 // TODO: left on disk. A running exe cannot be removed, and a subprocess to do it opens a terminal window that steals focus.
+                 #[cfg(windows)]
+@@ -1000,24 +834,11 @@ impl UpgradeCommand {
+ 
+             Output::print_start_end(ctx.start_time, bun_core::time::nano_timestamp());
+ 
+-            if use_canary {
+-                bun_core::pretty_errorln!(
+-                    "<r> Upgraded.\n\n<b><green>Welcome to Bun's latest canary build!<r>\n\nReport any bugs:\n\n    https://github.com/oven-sh/bun/issues\n\nChangelog:\n\n    https://github.com/oven-sh/bun/compare/{}...{}\n",
+-                    Environment::GIT_SHA_SHORT,
+-                    bstr::BStr::new(&*version.tag)
+-                );
+-            } else {
+-                let bun_v = const_format::concatcp!("bun-v", Global::package_json_version);
+-
+-                bun_core::pretty_errorln!(
+-                    "<r> Upgraded.\n\n<b><green>Welcome to Bun v{}!<r>\n\nWhat's new in Bun v{}:\n\n    <cyan>https://bun.com/blog/release-notes/{}<r>\n\nReport any bugs:\n\n    https://github.com/oven-sh/bun/issues\n\nCommit log:\n\n    https://github.com/oven-sh/bun/compare/{}...{}\n",
+-                    bstr::BStr::new(&version_name),
+-                    bstr::BStr::new(&version_name),
+-                    bstr::BStr::new(&*version.tag),
+-                    bun_v,
+-                    bstr::BStr::new(&*version.tag)
+-                );
+-            }
++            bun_core::pretty_errorln!(
++                "<r> Upgraded.\n\n<b><green>Welcome to Bun v{}!<r>\n\n    https://github.com/{}/releases\n",
++                bstr::BStr::new(&version_name),
++                UPDATE_REPO
++            );
+ 
+             Output::flush();
+         }
 diff --git a/test/bake/dev/bundle.test.ts b/test/bake/dev/bundle.test.ts
 index 2045287c2..8b37df9f7 100644
 --- a/test/bake/dev/bundle.test.ts
@@ -206,6 +901,92 @@ index 2045287c2..8b37df9f7 100644
 +    await dev.patch("decorators.ts", { find: "value = 2", replace: "value = 3" });
 +    await dev.fetch("/").equals("6:8:29:11:tc39:true");
 +  },
++});
+diff --git a/test/cli/install/bun-upgrade-fork.test.ts b/test/cli/install/bun-upgrade-fork.test.ts
+new file mode 100644
+index 000000000..0a7b2013e
+--- /dev/null
++++ b/test/cli/install/bun-upgrade-fork.test.ts
+@@ -0,0 +1,80 @@
++import { spawn } from "bun";
++import { describe, expect, test } from "bun:test";
++import { bunExe, bunEnv, isLinux, isMusl, isWindows, tempDir, tls } from "harness";
++import { copyFile, readFile } from "node:fs/promises";
++import { join } from "node:path";
++
++// The asset suffix `bun upgrade` picks on the platforms this test runs on.
++const target = isLinux ? ["x64_linux", "linux-x64"] : ["x64_macos", "macos-x64"];
++const sha256 = (bytes: string | Buffer) => "sha256:" + new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
++
++async function upgrade(releases: (url: string) => object[], script: string) {
++  using dir = tempDir("upgrade-fork", {});
++  const exe = join(String(dir), "bun");
++  await copyFile(bunExe(), exe);
++  const paths: string[] = [];
++  using server = Bun.serve({
++    port: 0,
++    tls,
++    fetch(req) {
++      const { pathname } = new URL(req.url);
++      paths.push(pathname);
++      return pathname === "/asset" ? new Response(script) : Response.json(releases(`${server.url}asset`));
++    },
++  });
++  await using proc = spawn({
++    cmd: [exe, "upgrade"],
++    env: {
++      ...bunEnv,
++      GITHUB_API_DOMAIN: `${server.hostname}:${server.port}`,
++      NODE_TLS_REJECT_UNAUTHORIZED: "0",
++      BUN_TMPDIR: String(dir),
++    },
++    stdout: "pipe",
++    stderr: "pipe",
++  });
++  const [stderr, exitCode] = await Promise.all([proc.stderr.text(), proc.exited]);
++  return { stderr, exitCode, paths, installed: await readFile(exe) };
++}
++
++function release(version: string, url: string, digest: string) {
++  return {
++    tag_name: `bun-${version}_${target[0]}`,
++    draft: false,
++    prerelease: false,
++    assets: [{ name: `bun-${version}-${target[1]}`, browser_download_url: url, digest }],
++  };
++}
++
++describe.skipIf(isWindows || isMusl || process.arch !== "x64")("bun upgrade from the fork", () => {
++  const script = "#!/bin/sh\necho 99.0.0\n";
++
++  test("installs the newest release of this platform", async () => {
++    const result = await upgrade(
++      url => [
++        { ...release("100.0.0", url, sha256(script)), tag_name: "bun-100.0.0_arm64_android" },
++        release("98.0.0", url, sha256("older")),
++        release("99.0.0", url, sha256(script)),
++      ],
++      script,
++    );
++    expect(result.paths).toEqual(["/repos/TiedWithType/bun-tc39-decorators/releases", "/asset"]);
++    expect(result.installed.toString()).toBe(script);
++    expect(result.exitCode).toBe(0);
++  });
++
++  test("does not download the build that is already installed", async () => {
++    const own = sha256(await readFile(bunExe()));
++    const result = await upgrade(url => [release(Bun.version, url, own)], script);
++    expect(result.stderr).toContain("already on the latest version");
++    expect(result.paths).not.toContain("/asset");
++    expect(result.exitCode).toBe(0);
++  });
++
++  test("rejects a download that does not match the digest", async () => {
++    const result = await upgrade(url => [release("99.0.0", url, sha256("something else"))], script);
++    expect(result.stderr).toContain("did not match the checksum");
++    expect(result.installed.toString()).not.toBe(script);
++    expect(result.exitCode).toBe(1);
++  });
 +});
 diff --git a/test/cli/install/termux-bin.test.ts b/test/cli/install/termux-bin.test.ts
 new file mode 100644
